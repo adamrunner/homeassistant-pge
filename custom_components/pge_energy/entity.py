@@ -17,7 +17,7 @@ class PGEBaseEntity(CoordinatorEntity[PGECoordinator], Entity):
             "identifiers": {(DOMAIN, coordinator.account_key)},
             "name": pge_display_name(coordinator.account_id),
             "manufacturer": "Portland General Electric",
-            "model": coordinator.account_id,
+            "model": "PGE Energy",
         }
 
     @property

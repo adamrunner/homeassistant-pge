@@ -41,7 +41,7 @@ def get_entry_option(entry: ConfigEntry, key: str, default: Any) -> Any:
 
 def pge_display_name(account_id: str) -> str:
     """User-facing name for config entries, devices, and Energy sources."""
-    return f"PGE {account_id}"
+    return f"PGE …{account_id[-4:]}" if len(account_id) > 4 else "PGE"
 
 
 def polling_interval_to_minutes(value: int | float, unit: str | PollingIntervalUnit) -> int:

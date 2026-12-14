@@ -325,8 +325,6 @@ class _StatisticLinkedSensor(PGEBaseEntity, SensorEntity):
             "external_statistic_id": _get_statistic_id(self._account_key, self._statistic_suffix),
             "entity_statistic_id": self.entity_id,
         }
-        if self.coordinator.account_id:
-            attrs["account_id"] = self.coordinator.account_id
         latest = self._latest_interval()
         if latest is not None:
             attrs["interval_start"] = latest.start.isoformat()
@@ -907,8 +905,6 @@ class _BillingStatSensor(PGEBaseEntity, SensorEntity):
             "external_statistic_id": _get_statistic_id(self._account_key, self._statistic_suffix),
             "entity_statistic_id": self.entity_id,
         }
-        if self.coordinator.account_id:
-            attrs["account_id"] = self.coordinator.account_id
         return attrs
 
 

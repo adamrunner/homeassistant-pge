@@ -108,7 +108,7 @@ class TestStatisticLinkedAttributes:
         attrs = sensor.extra_state_attributes
         assert attrs["external_statistic_id"] == _get_statistic_id("65f4efbe98987963", STATISTIC_ID_SUFFIX_CONSUMPTION)
         assert attrs["entity_statistic_id"] == "sensor.pge_1122334455_energy"
-        assert attrs["account_id"] == "1122334455"
+        assert "account_id" not in attrs
         assert sensor.unique_id.endswith(ENTITY_UNIQUE_ENERGY)
         assert sensor.name == ENTITY_NAME_LIFETIME_IMPORT
         assert sensor.suggested_object_id == "energy"
