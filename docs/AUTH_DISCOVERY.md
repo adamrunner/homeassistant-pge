@@ -4,7 +4,7 @@ Protocol notes for the unofficial Portland General Electric portal login chain u
 
 ## Happy path
 
-1. Cognito `InitiateAuth` with `USER_PASSWORD_AUTH` (public client id from portal bundle).
+1. Cognito `InitiateAuth` with `USER_SRP_AUTH` and a local SRP proof for `PASSWORD_VERIFIER` (public client id from portal bundle).
 2. Exchange Cognito `IdToken` at Apigee `pg-token-implicit-aws/token` → short-lived bearer + `expires_at`.
 3. GraphQL account discovery with the Apigee bearer:
    - `getAccountInfo` → encrypted person id + each group's `defaultAccount` number.

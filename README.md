@@ -97,7 +97,9 @@ sequenceDiagram
     participant A as Apigee<br/>(token exchange)
     participant G as GraphQL API<br/>(resolved PGE host)
 
-    U->>C: email + password
+    U->>C: email + SRP public value
+    C-->>U: Password verifier challenge
+    U->>C: SRP proof
     C-->>A: access token + encrypted IDs
     A-->>U: Bearer token
 

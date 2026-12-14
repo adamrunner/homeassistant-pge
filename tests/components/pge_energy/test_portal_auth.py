@@ -164,6 +164,7 @@ class TestLoginOrRefresh:
     async def test_password_login_success(self):
         session = _mock_session_post(
             [
+                (200, _srp_challenge()),
                 (
                     200,
                     {
@@ -1053,4 +1054,50 @@ async def test_device_error_does_not_expose_provider_text():
     ):
         await async_login_or_refresh(email="test@example.org", password=None, refresh_credential="refresh")
     assert "private-key" not in str(error.value)
+    assert session.post.call_count == 1
+
+
+def _srp_challenge():
+    return {
+        "ChallengeName": "PASSWORD_VERIFIER",
+        "Session": "session-for-proof",
+        "ChallengeParameters": {
+            "USER_ID_FOR_SRP": "internal-user",
+            "SRP_B": "123456789abc",
+            "SALT": "abcdef",
+            "SECRET_BLOCK": "dGVzdA==",
+        },
+    }
+
+
+async def test_srp_sign_in_uses_local_proof_and_stops_on_mfa():
+    session = _mock_session_post([(200, _srp_challenge()), (200, {"ChallengeName": "SMS_MFA"})])
+    with (
+        patch("custom_components.pge_energy.portal_auth.aiohttp.ClientSession", return_value=session),
+        patch("boto3.client", side_effect=AssertionError("unexpected SDK network client")),
+        pytest.raises(PGEMfaUnsupportedError),
+    ):
+        await async_login_or_refresh(email="test@example.org", password="test-passphrase", refresh_credential=None)
+    start, finish = session.post.call_args_list
+    initial = start.kwargs["json"]
+    assert initial["AuthFlow"] == "USER_SRP_AUTH"
+    assert set(initial["AuthParameters"]) == {"USERNAME", "SRP_A"}
+    assert finish.kwargs["headers"]["X-Amz-Target"].endswith(".RespondToAuthChallenge")
+    assert finish.kwargs["allow_redirects"] is False
+    proof = finish.kwargs["json"]
+    assert proof["Session"] == "session-for-proof"
+    assert proof["ChallengeResponses"]["USERNAME"] == "internal-user"
+    assert proof["ChallengeResponses"]["PASSWORD_CLAIM_SIGNATURE"]
+    assert "test-passphrase" not in str(session.post.call_args_list)
+
+
+async def test_bad_srp_challenge_stops_before_proof():
+    challenge = _srp_challenge()
+    challenge["ChallengeParameters"]["SRP_B"] = "0"
+    session = _mock_session_post([(200, challenge)])
+    with (
+        patch("custom_components.pge_energy.portal_auth.aiohttp.ClientSession", return_value=session),
+        pytest.raises(PGEAuthenticationError, match="Invalid Cognito SRP challenge"),
+    ):
+        await async_login_or_refresh(email="test@example.org", password="test-passphrase", refresh_credential=None)
     assert session.post.call_count == 1

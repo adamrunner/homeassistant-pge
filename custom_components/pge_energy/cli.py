@@ -166,7 +166,7 @@ async def _cmd_validate(args: argparse.Namespace) -> int:
         print(exc)
         return EXIT_USAGE
 
-    print("SIGN_IN_OK: PGE sign-in and account lookup succeeded.")
+    print("SIGN_IN_OK: PGE SRP sign-in and account lookup succeeded.")
     print(f"RENEWAL: GetTokensFromRefreshToken device_key_supplied={auth.has_device_key}")
     stage = "REFRESH"
     start, end = _yesterday_hourly_window()

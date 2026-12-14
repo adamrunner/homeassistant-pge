@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import aiohttp
+from pycognito.aws_srp import AWSSRP
 
 from .api_host import (
     MAX_AUTH_ATTEMPTS,
@@ -45,7 +46,7 @@ COGNITO_REGION = "us-west-2"
 COGNITO_CLIENT_ID = "4q9nbgmi0gcks5t7d6fkhubfnm"
 COGNITO_USER_POOL_ID = "us-west-2_rnEzd20tN"
 COGNITO_URL = f"https://cognito-idp.{COGNITO_REGION}.amazonaws.com/"
-COGNITO_AUTH_FLOW = "USER_PASSWORD_AUTH"
+COGNITO_AUTH_FLOW = "USER_SRP_AUTH"
 COGNITO_REFRESH_FLOW = "REFRESH_TOKEN_AUTH"
 
 # Cap password InitiateAuth calls to avoid account lockout on credential rejects.
@@ -163,6 +164,8 @@ def _classify_cognito_error(payload: dict[str, Any], *, auth_flow: str = COGNITO
 
     if "captcha" in combined or "recaptcha" in combined:
         raise PGECaptchaUnsupportedError("PGE login requires CAPTCHA/device challenge; unsupported")
+    if "user_srp_auth" in combined and "not enabled" in combined:
+        raise PGEAuthenticationError("PGE has not enabled SRP sign-in for this app client")
     if "passwordresetrequired" in combined:
         raise PGEAuthenticationError("PGE password reset required")
     if "userlambda" in combined and "lock" in combined:
@@ -235,6 +238,7 @@ async def _cognito_initiate_auth(
     *,
     auth_flow: str,
     auth_parameters: dict[str, str],
+    srp: AWSSRP | None = None,
 ) -> dict[str, Any]:
     status, payload = await _post_json(
         session,
@@ -247,7 +251,35 @@ async def _cognito_initiate_auth(
         },
     )
     classify_challenge(payload)
-    if "AuthenticationResult" in payload:
+    if status == 200 and payload.get("ChallengeName") == "PASSWORD_VERIFIER" and srp is not None:
+        params = payload.get("ChallengeParameters")
+        if not isinstance(params, dict):
+            raise PGEAuthenticationError("Missing Cognito SRP challenge parameters")
+        try:
+            # Cognito may resolve an email alias to a different internal username.
+            username = params["USER_ID_FOR_SRP"]
+            server_public = int(params["SRP_B"], 16)
+            if not username or not 0 < server_public < srp.big_n:
+                raise ValueError
+            proof = await asyncio.to_thread(srp.process_challenge, params, {"USERNAME": username})
+            proof["USERNAME"] = username
+        except (KeyError, ValueError, TypeError, OverflowError, AttributeError):
+            raise PGEAuthenticationError("Invalid Cognito SRP challenge") from None
+        response = {
+            "ChallengeName": "PASSWORD_VERIFIER",
+            "ClientId": COGNITO_CLIENT_ID,
+            "ChallengeResponses": proof,
+        }
+        if payload.get("Session"):
+            response["Session"] = payload["Session"]
+        status, payload = await _post_json(
+            session,
+            COGNITO_URL,
+            headers=_cognito_headers("AWSCognitoIdentityProviderService.RespondToAuthChallenge"),
+            body=response,
+        )
+        classify_challenge(payload)
+    if status == 200 and isinstance(payload.get("AuthenticationResult"), dict):
         return payload["AuthenticationResult"]
     if status >= 400 or "__type" in payload or "ChallengeName" in payload:
         _classify_cognito_error(payload, auth_flow=auth_flow)
@@ -516,13 +548,16 @@ async def _login_with_password(
     last_connection_error: Exception | None = None
     for attempt in range(1, _MAX_CONNECTION_RETRIES + 1):
         try:
+            # Use pycognito only for local SRP math. Supplying an inert client
+            # prevents boto3 credential discovery. All HTTP stays in _post_json.
+            srp = await asyncio.to_thread(
+                AWSSRP, email, password, COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, client=object()
+            )
             auth_result = await _cognito_initiate_auth(
                 session,
                 auth_flow=COGNITO_AUTH_FLOW,
-                auth_parameters={
-                    "USERNAME": email,
-                    "PASSWORD": password,
-                },
+                auth_parameters=srp.get_auth_params(),
+                srp=srp,
             )
             break
         except (PGEMfaUnsupportedError, PGECaptchaUnsupportedError, PGERateLimitError):
