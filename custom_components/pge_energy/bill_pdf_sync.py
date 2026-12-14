@@ -15,7 +15,6 @@ from .bill_pdf import (
     async_gc_bill_pdf_files,
     async_read_bill_pdf,
     async_write_bill_pdf,
-    bill_pdf_local_url,
 )
 from .bill_pdf_models import BillPdfForm, BillPdfParseAttempt, BillPdfParseStatus
 from .bill_pdf_parser import BillPdfParseError, BillPdfTextExtractionError, parse_bill_pdf_bytes
@@ -403,7 +402,6 @@ def build_bill_pdf_summary(store, configured_form: str) -> dict[str, Any]:
     }
     if file_record is not None:
         summary["path"] = file_record.relpath
-        summary["url"] = bill_pdf_local_url(file_record.relpath)
         summary["source_sha256_prefix"] = file_record.source_sha256[:12]
     attempt = latest.parse_attempts_by_form.get(configured_form)
     if attempt is not None:

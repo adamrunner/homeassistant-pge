@@ -30,7 +30,7 @@ DEFAULT_TIMEOUT = aiohttp.ClientTimeout(total=30, connect=5, sock_connect=5)
 _ORIGIN = PGE_PORTAL_ORIGIN
 _REFERER = PGE_PORTAL_REFERER
 
-_BILL_PDF_WWW_ROOT = "pge_energy"
+_BILL_PDF_ROOT = "pge_energy"
 _BILLS_SUBDIR = "bills"
 _FILENAME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_(?:detailed|simplified)\.pdf$")
 
@@ -50,16 +50,10 @@ def bill_pdf_relpath(bill_date: str | date, form: BillPdfForm | str) -> str:
 
 
 def bill_pdf_full_relpath(account_key: str, bill_date: str | date, form: BillPdfForm | str) -> str:
-    """Return the ``www/``-relative path stored on ``BillPdfFileRecord.relpath``."""
+    """Return the ``.storage/``-relative path stored on ``BillPdfFileRecord.relpath``."""
     _validate_account_key(account_key)
     filename = bill_pdf_relpath(bill_date, form)
-    return f"{_BILL_PDF_WWW_ROOT}/{account_key}/{_BILLS_SUBDIR}/{filename}"
-
-
-def bill_pdf_local_url(relpath: str) -> str:
-    """Map a ``www/``-relative path to a Home Assistant ``/local/...`` URL."""
-    normalized = relpath.lstrip("/")
-    return f"/local/{normalized}"
+    return f"{_BILL_PDF_ROOT}/{account_key}/{_BILLS_SUBDIR}/{filename}"
 
 
 def validate_bill_pdf_response(data: bytes) -> None:
@@ -116,6 +110,7 @@ async def async_download_bill_pdf(
                 url,
                 json=payload,
                 headers=headers,
+                allow_redirects=False,
                 timeout=DEFAULT_TIMEOUT,
             ) as resp:
                 if resp.status == 404:
@@ -172,7 +167,7 @@ async def async_write_bill_pdf(
     form: BillPdfForm,
     data: bytes,
 ) -> BillPdfFileRecord:
-    """Atomically write validated PDF bytes under ``www/pge_energy/.../bills/``."""
+    """Atomically write validated PDF bytes under ``.storage/pge_energy/.../bills/``."""
     validate_bill_pdf_response(data)
     filename = bill_pdf_relpath(bill_date, form)
     bills_dir = _bills_dir(hass, account_key)
@@ -223,16 +218,16 @@ def _validate_form_value(form: str) -> None:
         raise ValueError("invalid bill_pdf form")
 
 
-def _www_root(hass: HomeAssistant) -> Path:
-    return Path(hass.config.path("www")).resolve()
+def _private_root(hass: HomeAssistant) -> Path:
+    return Path(hass.config.path(".storage")).resolve()
 
 
 def _bills_dir(hass: HomeAssistant, account_key: str) -> Path:
     _validate_account_key(account_key)
-    www_root = _www_root(hass)
-    bills_dir = (www_root / _BILL_PDF_WWW_ROOT / account_key / _BILLS_SUBDIR).resolve()
-    if not str(bills_dir).startswith(str(www_root)):
-        raise ValueError("bill PDF path escapes www root")
+    private_root = _private_root(hass)
+    bills_dir = (private_root / _BILL_PDF_ROOT / account_key / _BILLS_SUBDIR).resolve()
+    if not bills_dir.is_relative_to(private_root):
+        raise ValueError("bill PDF path escapes private root")
     return bills_dir
 
 
@@ -250,7 +245,7 @@ def _resolve_bill_pdf_path(hass: HomeAssistant, account_key: str, relpath: str) 
         raise ValueError("relpath does not match account_key")
     bills_dir = _bills_dir(hass, account_key)
     target = (bills_dir / filename).resolve()
-    if not str(target).startswith(str(bills_dir)):
+    if not target.is_relative_to(bills_dir):
         raise ValueError("bill PDF path escapes bills directory")
     if target.is_symlink():
         raise ValueError("bill PDF symlinks are not allowed")

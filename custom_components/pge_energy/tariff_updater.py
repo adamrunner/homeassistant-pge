@@ -26,6 +26,7 @@ import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import aiohttp_client
+from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DOMAIN
@@ -180,7 +181,7 @@ class TariffUpdaterCoordinator(DataUpdateCoordinator[TariffSourceUpdate]):
             await self.async_load()
             # Register the manual refresh service.
             if not self.hass.services.has_service(DOMAIN, _SERVICE_REFRESH):
-                self.hass.services.async_register(DOMAIN, _SERVICE_REFRESH, self._handle_refresh_service)
+                async_register_admin_service(self.hass, DOMAIN, _SERVICE_REFRESH, self._handle_refresh_service)
             # Schedule the first check with jitter.
             self._schedule_first_check()
 
@@ -474,10 +475,10 @@ class TariffUpdaterCoordinator(DataUpdateCoordinator[TariffSourceUpdate]):
                 async with session.get(
                     url,
                     timeout=aiohttp.ClientTimeout(total=30),
-                    allow_redirects=True,
+                    allow_redirects=False,
                 ) as resp:
                     # Validate final URL after redirects stays on allowed host
-                    resp_host = getattr(resp.url, "hostname", None)
+                    resp_host = resp.url.host
                     if resp_host and resp_host not in _PDF_ALLOWED_HOSTS:
                         errors.append(TariffFetchError(url=url, reason=f"Redirected to disallowed host: {resp_host}"))
                         continue
@@ -529,7 +530,7 @@ class TariffUpdaterCoordinator(DataUpdateCoordinator[TariffSourceUpdate]):
                     parse_errors.append(f"No effective date for {title}")
                     continue
 
-            result = parse_price_summary_pdf(pdf_bytes, url, title, eff_date)
+            result = await self.hass.async_add_executor_job(parse_price_summary_pdf, pdf_bytes, url, title, eff_date)
             if isinstance(result, TariffFetchError):
                 parse_errors.append(f"{result.url}: {result.reason}")
                 errors.append(result)
