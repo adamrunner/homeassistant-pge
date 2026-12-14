@@ -57,6 +57,7 @@ from .const import (
 from .coordinator import PGECoordinator
 from .day_validation import clip_hourly_to_local_day, is_invalid_closed_day, validate_hourly_day
 from .device_lookup import async_device_for_entry
+from .device_registration import remove_owned
 from .options import (
     get_entry_option,
     history_incomplete,
@@ -885,6 +886,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: PGEConfigEntry) -> bool
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Purge this entry's external statistics so delete/re-add does not orphan history."""
+    await remove_owned(hass, entry.data)
     account_key = entry.data.get(CONF_ACCOUNT_KEY)
     if not account_key:
         return

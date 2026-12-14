@@ -107,6 +107,9 @@ class PortalAuthResult:
     expires_at: datetime | None
     refresh_credential: str | None = field(repr=False)
     device_key: str | None = field(default=None, repr=False)
+    # Only the interactive flow needs these. Never copy them to entry.data.
+    cognito_access: str | None = field(default=None, repr=False)
+    device_group: str | None = field(default=None, repr=False)
 
 
 def classify_challenge(payload: dict[str, Any]) -> None:
@@ -610,6 +613,8 @@ async def _login_with_password(
         expires_at=expires_at,
         refresh_credential=refresh_token if isinstance(refresh_token, str) else None,
         device_key=device_key if isinstance(device_key, str) and device_key else None,
+        cognito_access=auth_result.get("AccessToken"),
+        device_group=metadata.get("DeviceGroupKey") if isinstance(metadata, dict) else None,
     )
 
 

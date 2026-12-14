@@ -6,6 +6,8 @@
 - **Unsupported:** MFA, CAPTCHA, device attestation challenges — fail closed.
 - **Removed:** Manual bearer-token paste (alpha path). Legacy `auth_mode=manual_token` entries may still load until reauth upgrades them to credentials.
 
+The [registration option](FORK.md#opt-in-registration-for-ongoing-sync) is off by default. Device confirmation may cause PGE to remember the device automatically. The integration discards the device password and does not request remembered status. HA stores the device key, registration name and renewal tokens. A failed cleanup generates an HA notification when possible.
+
 ## Sensitive fields (never log / never commit)
 
 - Bearer / access tokens

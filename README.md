@@ -32,7 +32,8 @@ Home Assistant custom integration for **Portland General Electric (PGE)** — im
 1. Settings → Devices & Services → **Add Integration** → _Portland General Electric Energy Usage_.
 2. Enter PGE **email**, **password**, and **account number** (one entry per account).
 3. The same login can own multiple entries with different account numbers; each entry stores tokens and discards the password.
-4. **MFA-enabled PGE accounts are not supported** — if PGE requires MFA or CAPTCHA, setup fails closed.
+4. For device-tracked accounts, review [ongoing registration](FORK.md#opt-in-registration-for-ongoing-sync) before opting in. PGE may automatically remember Home Assistant.
+5. **MFA-enabled PGE accounts are not supported** — if PGE requires MFA or CAPTCHA, setup fails closed.
 
 Setup validates connectivity with an hourly request for yesterday, then the first sync backfills history.
 
@@ -100,6 +101,9 @@ sequenceDiagram
     U->>C: email + SRP public value
     C-->>U: Password verifier challenge
     U->>C: SRP proof
+    opt Explicit device registration
+        U->>C: ConfirmDevice and test token renewal
+    end
     C-->>A: access token + encrypted IDs
     A-->>U: Bearer token
 

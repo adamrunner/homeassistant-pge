@@ -12,28 +12,8 @@ import aiohttp
 from pycognito.aws_srp import generate_hash_device
 
 from custom_components.pge_energy import portal_auth as portal
+from custom_components.pge_energy.device_registration import forget as _forget
 from custom_components.pge_energy.exceptions import PGEAuthenticationError, PGEError
-
-
-async def _forget(session: aiohttp.ClientSession, access: str, key: str) -> bool:
-    """Forget only the device issued by this run. Cognito returns an empty 200."""
-    for attempt in range(2):
-        try:
-            async with session.post(
-                portal.COGNITO_URL,
-                headers=portal._cognito_headers("AWSCognitoIdentityProviderService.ForgetDevice"),
-                json={"AccessToken": access, "DeviceKey": key},
-                allow_redirects=False,
-            ) as response:
-                if response.status == 200:
-                    return True
-                if response.status < 500:
-                    return False
-        except (TimeoutError, aiohttp.ClientError):
-            pass
-        if attempt == 0:
-            await asyncio.sleep(1)
-    return False
 
 
 async def _check(session: aiohttp.ClientSession, result: dict) -> int:

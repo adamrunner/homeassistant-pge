@@ -20,6 +20,14 @@ For a live, read-only check on a trusted terminal, use a clean shell without PGE
 
 This uses USER_SRP_AUTH for initial sign-in, computes the password proof locally, forces a Cognito refresh using GetTokensFromRefreshToken and the device key if issued, and requests yesterday’s hourly data for the first discovered account. It prints SIGN_IN_OK after account discovery and REFRESH_OK after password-free renewal. A subsequent failure does not imply an incorrect password. It prints a masked account and usage summary. Check that the clipped interval count is plausible for the local day. An empty day can reflect publication lag. No credentials are saved by this command. A successful check does not establish the token lifetime. Stop on MFA or CAPTCHA challenges and keep account protections enabled.
 
+## Opt-in registration for ongoing sync
+
+The setup, reauthentication and credential update forms include an unchecked **Register Home Assistant with PGE for ongoing renewal** option. PGE may automatically remember a confirmed device for MFA. Only enable it if you accept that possibility. The integration never explicitly requests remembered status. If PGE issues a device key and registration is unchecked, setup stops without confirming it.
+
+After account discovery, the integration confirms a fresh device named Home Assistant PGE with a random suffix. It discards the random device password, requests a fresh token, checks the account again and requests hourly usage with the renewed session. The config entry retains the registration name and device key for cleanup and renewal. The Cognito access token and device group used for confirmation are transient. Normal restarts and background polls do not confirm devices.
+
+A failed verification triggers a removal attempt. A successful credential replacement requests removal of the previous registration after saving its replacement. Deleting the entry requests removal of the registered device and retains upstream behavior of clearing the entry’s external statistics. Reloading or disabling does not remove the registration. If cleanup cannot be verified, check HA notifications for the device name and contact PGE as needed. Token expiration, a crash or an interrupted setup can leave an orphan registration.
+
 ## Optional temporary device test
 
 Run `.venv/bin/python -m scripts.temporary_device_test` only when intentionally testing registration with PGE. This local script lives outside the HA integration. Enter TEST at the prompt to opt in. It uses the email and hidden password prompts only, without loading environment credentials or writing tokens to disk.
@@ -30,7 +38,7 @@ Keep the terminal open through CLEANUP_OK, which means Cognito accepted ForgetDe
 
 ## What remains sensitive
 
-- Setup and reauthentication send the password over the HA connection to the integration, which computes an SRP proof for Cognito. The integration and ordinary validate command do not enroll or remember devices. If PGE requires a confirmed device, unattended renewal may still fail. Use HTTPS or a trusted local tunnel. The integration discards the password after login. It requires a refresh token and prompts for another sign-in when renewal fails.
+- Setup and reauthentication send the password over the HA connection to the integration, which computes an SRP proof for Cognito. The ordinary validate command never registers a device. On accounts requiring device confirmation, this command can fail at refresh even when the credentials work. Use HTTPS or a trusted local tunnel. The integration discards the password after login. It requires a refresh token and prompts for another sign-in when renewal fails.
 - HA stores access and refresh tokens, any issued Cognito device key, email, account number and billing identifiers in its config entry. Protect the config directory and backups. The tokens have portal access without a documented read-only scope. Removing a legacy password from an entry cannot erase historical backups.
 - Service calls from users require administrator privileges. HA internal automations can still call them. HA administrators can see account details. Sensor labels show only the last four digits. Existing entity IDs, statistics and historical records are preserved.
 - Bill downloads default to off. New PDFs stay under `.storage/pge_energy/` without public links. Files already under `www/` are untouched. Tariff updates still parse public PDFs. Check the pinned pypdf release for advisories whenever updating.
