@@ -537,6 +537,21 @@ async def _discover_accounts(
     return person_id, merged
 
 
+async def _srp_sign_in(session: aiohttp.ClientSession, email: str, password: str) -> dict[str, Any]:
+    """Make one SRP sign-in attempt without registering a device."""
+    # Use pycognito only for local SRP math. Supplying an inert client
+    # prevents boto3 credential discovery. All HTTP stays in _post_json.
+    srp = await asyncio.to_thread(
+        AWSSRP, email, password, COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, client=object()
+    )
+    return await _cognito_initiate_auth(
+        session,
+        auth_flow=COGNITO_AUTH_FLOW,
+        auth_parameters=srp.get_auth_params(),
+        srp=srp,
+    )
+
+
 async def _login_with_password(
     session: aiohttp.ClientSession,
     *,
@@ -548,17 +563,7 @@ async def _login_with_password(
     last_connection_error: Exception | None = None
     for attempt in range(1, _MAX_CONNECTION_RETRIES + 1):
         try:
-            # Use pycognito only for local SRP math. Supplying an inert client
-            # prevents boto3 credential discovery. All HTTP stays in _post_json.
-            srp = await asyncio.to_thread(
-                AWSSRP, email, password, COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, client=object()
-            )
-            auth_result = await _cognito_initiate_auth(
-                session,
-                auth_flow=COGNITO_AUTH_FLOW,
-                auth_parameters=srp.get_auth_params(),
-                srp=srp,
-            )
+            auth_result = await _srp_sign_in(session, email, password)
             break
         except (PGEMfaUnsupportedError, PGECaptchaUnsupportedError, PGERateLimitError):
             # Stop immediately — never retry challenges or Cognito throttle/lockout.
@@ -608,14 +613,9 @@ async def _login_with_password(
     )
 
 
-async def _refresh_with_cognito_token(
-    session: aiohttp.ClientSession,
-    *,
-    refresh_credential: str,
-    device_key: str | None = None,
-    on_rotation: Callable[[str], None] | None = None,
-    host_resolver: ApiHostResolver | None = None,
-) -> PortalAuthResult:
+async def _cognito_refresh(
+    session: aiohttp.ClientSession, refresh_credential: str, device_key: str | None
+) -> dict[str, Any]:
     # AWS supports this operation with and without refresh token rotation.
     # Send only the key issued for this sign-in, never register a trusted device.
     body = {"ClientId": COGNITO_CLIENT_ID, "RefreshToken": refresh_credential}
@@ -635,6 +635,19 @@ async def _refresh_with_cognito_token(
     id_token = auth_result.get("IdToken")
     if not isinstance(id_token, str) or not id_token:
         raise PGEAuthenticationError("PGE Cognito refresh missing IdToken")
+    return auth_result
+
+
+async def _refresh_with_cognito_token(
+    session: aiohttp.ClientSession,
+    *,
+    refresh_credential: str,
+    device_key: str | None = None,
+    on_rotation: Callable[[str], None] | None = None,
+    host_resolver: ApiHostResolver | None = None,
+) -> PortalAuthResult:
+    auth_result = await _cognito_refresh(session, refresh_credential, device_key)
+    id_token = auth_result["IdToken"]
     new_refresh = auth_result.get("RefreshToken")
     if not isinstance(new_refresh, str) or not new_refresh:
         new_refresh = refresh_credential
