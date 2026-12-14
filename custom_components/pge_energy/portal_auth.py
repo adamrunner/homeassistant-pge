@@ -151,7 +151,7 @@ def _parse_expires_at(raw: Any) -> datetime | None:
         return None
 
 
-def _classify_cognito_error(payload: dict[str, Any]) -> None:
+def _classify_cognito_error(payload: dict[str, Any], *, auth_flow: str = COGNITO_AUTH_FLOW) -> None:
     """Map observed Cognito error/challenge payloads to typed exceptions."""
     classify_challenge(payload)
 
@@ -176,8 +176,16 @@ def _classify_cognito_error(payload: dict[str, Any]) -> None:
             "PGE identity provider rate-limited the login",
             retry_after=COGNITO_RATE_LIMIT_DEFAULT_SECONDS,
         )
-    if "notauthorized" in combined or "usernotfound" in combined:
-        raise PGEAuthenticationError("PGE login rejected (incorrect username or password)")
+    # Never echo provider messages, which may include identifiers.
+    if auth_flow == COGNITO_REFRESH_FLOW:
+        if "notauthorized" in combined or "usernotfound" in combined:
+            raise PGEAuthenticationError("Cognito rejected the refresh token")
+        if "invalidparameter" in combined:
+            raise PGEAuthenticationError("Cognito rejected the refresh request parameters")
+    elif "incorrect username or password" in combined or "usernotfound" in combined:
+        raise PGEAuthenticationError("Cognito rejected the email/password sign-in")
+    elif "notauthorized" in combined:
+        raise PGEAuthenticationError("Cognito denied sign-in (NotAuthorizedException, reason unspecified)")
 
 
 async def _post_json(
@@ -236,7 +244,7 @@ async def _cognito_initiate_auth(
     if "AuthenticationResult" in payload:
         return payload["AuthenticationResult"]
     if status >= 400 or "__type" in payload or "ChallengeName" in payload:
-        _classify_cognito_error(payload)
+        _classify_cognito_error(payload, auth_flow=auth_flow)
         challenge = payload.get("ChallengeName")
         if challenge == "NEW_PASSWORD_REQUIRED":
             raise PGEAuthenticationError("PGE login requires a new password (unsupported)")

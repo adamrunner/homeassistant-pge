@@ -1006,3 +1006,11 @@ class TestTotalAccountsFromMeta:
 
     def test_none_when_garbage(self):
         assert _total_accounts_from_meta({"totalAccounts": "two"}) is None
+
+
+async def test_refresh_rejection_never_blames_password():
+    session = _mock_session_post([(400, {"__type": "NotAuthorizedException", "message": "sensitive detail"})])
+    with pytest.raises(PGEAuthenticationError, match="rejected the refresh token") as error:
+        await _cognito_initiate_auth(session, auth_flow="REFRESH_TOKEN_AUTH", auth_parameters={})
+    assert "sensitive detail" not in str(error.value)
+    assert session.post.call_count == 1

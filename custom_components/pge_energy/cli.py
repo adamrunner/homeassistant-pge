@@ -74,11 +74,12 @@ def _env(name: str) -> str | None:
 
 
 def _require_credential_creds(*, ask: bool) -> tuple[str, str | None]:
-    email = _env("PGE_EMAIL")
-    password = _env("PGE_PASSWORD")
     if ask:
-        email = email or input("PGE_EMAIL: ").strip()
-        password = password or getpass.getpass("PGE_PASSWORD: ")
+        email = input("PGE_EMAIL: ").strip()
+        password = getpass.getpass("PGE_PASSWORD: ")
+    else:
+        email = _env("PGE_EMAIL")
+        password = os.environ.get("PGE_PASSWORD")
     if not email:
         raise SystemExit("Missing PGE_EMAIL")
     return email, password
@@ -144,6 +145,9 @@ async def _resolve_auth_manager(*, ask: bool) -> PGEAuthManager:
 async def _cmd_validate(args: argparse.Namespace) -> int:
     try:
         auth = await _resolve_auth_manager(ask=args.ask)
+    except PGERateLimitError:
+        print("RATE_LIMITED: Sign-in paused by PGE. Stop and wait before trying again.")
+        return EXIT_CONNECTION
     except SystemExit as exc:
         msg = str(exc) if exc.code is None or not isinstance(exc.code, int) else (exc.args[0] if exc.args else "")
         if isinstance(msg, str) and msg.startswith("DISCOVERY_INCOMPLETE"):
@@ -161,6 +165,8 @@ async def _cmd_validate(args: argparse.Namespace) -> int:
         print(exc)
         return EXIT_USAGE
 
+    print("SIGN_IN_OK: PGE sign-in and account lookup succeeded.")
+    stage = "REFRESH"
     start, end = _yesterday_hourly_window()
     timeout = aiohttp.ClientTimeout(total=30)
     async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -168,12 +174,20 @@ async def _cmd_validate(args: argparse.Namespace) -> int:
         try:
             # Verify the exact renewal path required for unattended sync.
             await auth.force_renew()
+            print("REFRESH_OK: Password-free renewal succeeded.")
+            stage = "USAGE"
             resp = await client.get_usage(UsageResolution.HOURLY, start, end, auth.account_key)
+        except (PGEMfaUnsupportedError, PGECaptchaUnsupportedError):
+            print(f"{stage}_UNSUPPORTED: PGE requires an additional sign-in challenge.")
+            return EXIT_UNSUPPORTED
         except PGEAuthenticationError as exc:
-            print(f"AUTH_FAILED: {exc}")
+            print(f"{stage}_AUTH_FAILED: {exc}")
             return EXIT_AUTH
-        except (PGEConnectionError, PGERateLimitError) as exc:
-            print(f"CONNECTION_FAILED: {exc}")
+        except PGERateLimitError:
+            print(f"{stage}_RATE_LIMITED: Stop and wait before trying again.")
+            return EXIT_CONNECTION
+        except (PGEConnectionError, PGEDiscoveryIncompleteError) as exc:
+            print(f"{stage}_CONNECTION_FAILED: {exc}")
             return EXIT_CONNECTION
         except (PGESchemaError, PGEGraphQLError) as exc:
             print(f"SCHEMA_FAILED: {exc}")
@@ -435,7 +449,7 @@ async def _cmd_renew(args: argparse.Namespace) -> int:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="PGE Energy local CLI harness")
     parser.add_argument("--verbose", action="store_true")
-    parser.add_argument("--ask", action="store_true", help="Prompt for missing secrets")
+    parser.add_argument("--ask", action="store_true", help="Prompt for email and password, ignoring saved values")
     parser.add_argument(
         "--env-file",
         default=None,

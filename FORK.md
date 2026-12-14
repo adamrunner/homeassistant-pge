@@ -12,13 +12,13 @@ python3.14 -m venv .venv
 bash scripts/run_tests.sh
 ```
 
-For a live, read-only check on a trusted terminal, use a clean shell without PGE environment variables. The CLI accepts existing environment values before prompting. The password prompt hides input. No HA server or token is required.
+For a live, read-only check on a trusted terminal, use a clean shell without PGE environment variables. With `--ask`, both prompts take precedence over saved login values. The password prompt hides input. No HA server or token is required.
 
 ```sh
 .venv/bin/python -m custom_components.pge_energy.cli --ask validate
 ```
 
-This signs in once, forces a Cognito refresh using only the returned refresh token, and requests yesterday’s hourly data for the first discovered account. It prints a masked account and usage summary. Check that the clipped interval count is plausible for the local day. An empty day can reflect publication lag. No credentials are saved by this command. A successful check does not establish the token lifetime. Stop on MFA or CAPTCHA challenges and keep account protections enabled.
+This signs in once, forces a Cognito refresh using only the returned refresh token, and requests yesterday’s hourly data for the first discovered account. It prints SIGN_IN_OK after account discovery and REFRESH_OK after password-free renewal. A subsequent failure does not imply an incorrect password. It prints a masked account and usage summary. Check that the clipped interval count is plausible for the local day. An empty day can reflect publication lag. No credentials are saved by this command. A successful check does not establish the token lifetime. Stop on MFA or CAPTCHA challenges and keep account protections enabled.
 
 ## What remains sensitive
 

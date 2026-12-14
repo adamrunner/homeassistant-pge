@@ -281,3 +281,25 @@ class TestCliLogin:
             code = cli.main(["login"])
         assert code == cli.EXIT_OK
         assert "OK login" in capsys.readouterr().out
+
+
+def test_interactive_login_ignores_saved_credentials(monkeypatch):
+    _set_credential_env(monkeypatch)
+    with patch("builtins.input", return_value=" fresh@example.org "), patch(
+        "getpass.getpass", return_value="  synthetic !  "
+    ):
+        assert cli._require_credential_creds(ask=True) == ("fresh@example.org", "  synthetic !  ")
+
+
+def test_failed_renewal_is_distinct_from_sign_in(monkeypatch, capsys):
+    _set_credential_env(monkeypatch)
+    with patch.object(
+        portal_auth, "async_login_or_refresh",
+        AsyncMock(side_effect=[_login_result(), PGEAuthenticationError("refresh token rejected")]),
+    ) as login:
+        assert cli.main(["validate"]) == cli.EXIT_AUTH
+    out = capsys.readouterr().out
+    assert "SIGN_IN_OK" in out and "REFRESH_AUTH_FAILED" in out
+    assert "REFRESH_OK" not in out and "secret" not in out
+    assert login.await_count == 2
+    assert login.await_args.kwargs["password"] is None
