@@ -93,7 +93,7 @@ class TestCliValidate:
             patch(
                 "custom_components.pge_energy.cli.portal_auth.async_login_or_refresh",
                 AsyncMock(return_value=_login_result("0000000000")),
-            ),
+            ) as login,
             patch("custom_components.pge_energy.cli.aiohttp.ClientSession") as session_cls,
             patch("custom_components.pge_energy.cli.PGEApiClient", return_value=mock_client),
         ):
@@ -101,6 +101,10 @@ class TestCliValidate:
             session_cls.return_value.__aexit__ = AsyncMock(return_value=None)
             code = cli.main(["validate"])
         assert code == cli.EXIT_OK
+        assert login.await_count == 2
+        assert login.await_args_list[0].kwargs["password"] == "secret"
+        assert login.await_args_list[1].kwargs["password"] is None
+        assert login.await_args_list[1].kwargs["refresh_credential"] == "refresh"
         assert "OK auth" in capsys.readouterr().out
         assert mock_client.get_usage.await_args.args[0] == UsageResolution.HOURLY
 

@@ -191,7 +191,7 @@ async def _post_json(
         request_kwargs: dict[str, Any] = {"headers": headers}
         if body is not None:
             request_kwargs["json"] = body
-        async with session.post(url, **request_kwargs) as resp:
+        async with session.post(url, allow_redirects=False, **request_kwargs) as resp:
             if resp.status == 401:
                 # Return the body so Cognito can still map MFA, CAPTCHA, and lockout.
                 # Token exchange decides whether this 401 is auth or a guessed-host miss.
@@ -593,10 +593,8 @@ async def async_login_or_refresh(
 ) -> PortalAuthResult:
     """Obtain a fresh Apigee bearer token.
 
-    PGE bearer tokens are short-lived. Prefer email/password login whenever a
-    password is available (typical path for each sync). Fall back to Cognito
-    refresh only when password is missing or password login fails with a
-    recoverable auth error. MFA/CAPTCHA fail closed.
+    Setup supplies a password once. Background sync only supplies a refresh
+    credential. MFA and CAPTCHA fail closed.
     """
     if not email:
         raise PGEAuthenticationError("Email is required for PGE credential auth")

@@ -50,7 +50,6 @@ CONF_HISTORY_MODE = "history_mode"
 CONF_HISTORY_START_DATE = "history_start_date"
 CONF_API_HOST = "api_host"
 PGE_API_HOST_ENV = "PGE_API_HOST"
-PGE_API_HOST_ALLOW_FOREIGN_ENV = "PGE_API_HOST_ALLOW_FOREIGN"
 
 
 class HistoryMode(StrEnum):

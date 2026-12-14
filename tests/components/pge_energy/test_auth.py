@@ -87,7 +87,7 @@ class TestAuthManager:
             "enc_person",
             "acct123",
             auth_mode="credential",
-            password="secret",
+            refresh_credential="existing-refresh",
         )
         assert mgr.is_token_expired() is True
 
@@ -138,7 +138,7 @@ class TestAuthManager:
             "acct",
             token_expires_at=future,
             email="user@example.com",
-            password="secret",
+            refresh_credential="existing-refresh",
             auth_mode="credential",
         )
         result = PortalAuthResult(
@@ -153,6 +153,7 @@ class TestAuthManager:
             AsyncMock(return_value=result),
         ) as mock_login:
             token = await mgr.ensure_valid_token(force=True)
+            assert mock_login.await_args.kwargs["password"] is None
         assert token == "new-token"
         mock_login.assert_awaited_once()
 
@@ -167,14 +168,13 @@ class TestAuthManager:
         assert acct.account_id == "acct"
         assert acct.encrypted_person_id == "enc"
 
-    def test_persistable_auth_data_includes_expiry_and_password(self):
+    def test_persistable_auth_data_includes_expiry_without_password(self):
         expires = datetime(2026, 7, 23, 12, 0, tzinfo=UTC)
         mgr = PGEAuthManager(
             "token123",
             "enc_person",
             "acct123",
             token_expires_at=expires,
-            password="secret",
             refresh_credential="refresh-secret",
             auth_mode="credential",
         )
@@ -182,7 +182,7 @@ class TestAuthManager:
         assert data["bearer_token"] == "token123"
         assert data["token_expires_at"] == expires.isoformat()
         assert data["refresh_credential"] == "refresh-secret"
-        assert data["password"] == "secret"
+        assert "password" not in data
 
     def test_skew_treats_near_expiry_as_expired(self):
         near = datetime.now(UTC) + timedelta(seconds=30)
@@ -207,7 +207,7 @@ class TestAuthManager:
             "enc",
             "acct",
             email="user@example.com",
-            password="secret",
+            refresh_credential="existing-refresh",
             auth_mode="credential",
         )
         result = PortalAuthResult(
@@ -237,7 +237,7 @@ class TestAuthManager:
             "enc",
             "acct",
             email="User@Example.com",
-            password="secret",
+            refresh_credential="existing-refresh",
             auth_mode="credential",
             hass=hass,
         )
@@ -265,7 +265,7 @@ class TestAuthManager:
             "enc",
             "acct2",
             email="a@example.com",
-            password="secret",
+            refresh_credential="existing-refresh",
             auth_mode="credential",
             hass=hass,
             token_expires_at=datetime.now(UTC) + timedelta(hours=1),
@@ -287,7 +287,7 @@ class TestAuthManager:
             "acct",
             token_expires_at=future,
             email="user@example.com",
-            password="secret",
+            refresh_credential="existing-refresh",
             auth_mode="credential",
         )
         result = PortalAuthResult(

@@ -109,7 +109,7 @@ async def _resolve_auth_manager(*, ask: bool) -> PGEAuthManager:
         result = await portal_auth.async_login_or_refresh(
             email=email,
             password=password,
-            refresh_credential=_env("PGE_REFRESH_CREDENTIAL"),
+            refresh_credential=None,
         )
     except PGEDiscoveryIncompleteError as exc:
         raise SystemExit(f"DISCOVERY_INCOMPLETE: {exc}") from exc
@@ -135,7 +135,6 @@ async def _resolve_auth_manager(*, ask: bool) -> PGEAuthManager:
         account_id=account_id,
         account_key=generate_immutable_account_key(),
         email=email,
-        password=password,
         refresh_credential=result.refresh_credential,
         auth_mode="credential",
         token_expires_at=result.expires_at,
@@ -167,6 +166,8 @@ async def _cmd_validate(args: argparse.Namespace) -> int:
     async with aiohttp.ClientSession(timeout=timeout) as session:
         client = PGEApiClient(session, auth_manager=auth)
         try:
+            # Verify the exact renewal path required for unattended sync.
+            await auth.force_renew()
             resp = await client.get_usage(UsageResolution.HOURLY, start, end, auth.account_key)
         except PGEAuthenticationError as exc:
             print(f"AUTH_FAILED: {exc}")
@@ -306,7 +307,7 @@ async def _cmd_login(args: argparse.Namespace) -> int:
         result = await portal_auth.async_login_or_refresh(
             email=email,
             password=password,
-            refresh_credential=_env("PGE_REFRESH_CREDENTIAL"),
+            refresh_credential=None,
         )
     except PGEDiscoveryIncompleteError as exc:
         print(f"DISCOVERY_INCOMPLETE: {exc}")
@@ -408,13 +409,12 @@ async def _cmd_programs(args: argparse.Namespace) -> int:
 
 
 async def _cmd_renew(args: argparse.Namespace) -> int:
-    email, password = _require_credential_creds(ask=args.ask)
+    email = _env("PGE_EMAIL") or ""
     auth = PGEAuthManager(
         token="",
         encrypted_person_id="",
         account_id=_env("PGE_ACCOUNT_ID") or "0",
         email=email,
-        password=password,
         refresh_credential=_env("PGE_REFRESH_CREDENTIAL"),
         auth_mode="credential",
         token_expires_at=datetime.now(UTC) - timedelta(seconds=1),
@@ -455,7 +455,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser(
         "validate",
-        help="Smoke-test credential login with HOURLY yesterday",
+        help="Test sign-in, password-free renewal and yesterday’s hourly usage",
     )
 
     fetch = sub.add_parser("fetch", help="Fetch usage ranges via credential login")

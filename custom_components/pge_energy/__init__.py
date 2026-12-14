@@ -13,6 +13,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import aiohttp_client
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.service import async_register_admin_service
 
 from .api import PGEApiClient
 from .api_host import apply_configured_host, forget_resolver
@@ -133,6 +134,11 @@ def _parse_expires_at(raw: str | None) -> datetime | None:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: PGEConfigEntry) -> bool:
+    # Scrub entries created by stock releases before any network activity.
+    if CONF_PASSWORD in entry.data:
+        clean = dict(entry.data)
+        clean.pop(CONF_PASSWORD)
+        hass.config_entries.async_update_entry(entry, data=clean)
     token = entry.data.get(CONF_BEARER_TOKEN, "")
     encrypted_person_id = entry.data[CONF_ENCRYPTED_PERSON_ID]
     account_id = entry.data[CONF_ACCOUNT_ID]
@@ -145,7 +151,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: PGEConfigEntry) -> bool:
         account_id=account_id,
         account_key=account_key,
         email=entry.data.get(CONF_EMAIL),
-        password=entry.data.get(CONF_PASSWORD),
         refresh_credential=entry.data.get(CONF_REFRESH_CREDENTIAL),
         auth_mode=auth_mode,
         token_expires_at=_parse_expires_at(entry.data.get(CONF_TOKEN_EXPIRES_AT)),
@@ -353,7 +358,7 @@ async def async_notify_sync_started(
     persistent_notification.async_create(
         hass,
         f"A {kind} job is running. {link}",
-        title=f"PGE {account_id} sync started",
+        title=f"{pge_display_name(account_id)} sync started",
         notification_id=f"{DOMAIN}_sync_{account_key}",
     )
     return path
@@ -589,15 +594,15 @@ def _async_setup_services(hass: HomeAssistant) -> None:
             raise HomeAssistantError("Config entry not found")
         await coordinator.ptr.async_acknowledge_detection()
 
-    hass.services.async_register(DOMAIN, "refresh", async_refresh)
-    hass.services.async_register(DOMAIN, "backfill", async_backfill, BACKFILL_SCHEMA)
-    hass.services.async_register(DOMAIN, "retry_failed_ranges", async_retry_failed, ENTRY_SCHEMA)
-    hass.services.async_register(DOMAIN, "reset_import_checkpoint", async_reset_checkpoint, ENTRY_SCHEMA)
-    hass.services.async_register(DOMAIN, "download_bill_pdf", async_download_bill_pdf, DOWNLOAD_BILL_PDF_SCHEMA)
-    hass.services.async_register(DOMAIN, "reparse_bill_pdfs", async_reparse_bill_pdfs, REPARSE_BILL_PDFS_SCHEMA)
-    hass.services.async_register(DOMAIN, "set_ptr_event", async_set_ptr_event, SET_PTR_EVENT_SCHEMA)
-    hass.services.async_register(DOMAIN, "clear_ptr_event", async_clear_ptr_event, ENTRY_SCHEMA)
-    hass.services.async_register(DOMAIN, "acknowledge_ptr_event", async_acknowledge_ptr_event, ENTRY_SCHEMA)
+    async_register_admin_service(hass, DOMAIN, "refresh", async_refresh)
+    async_register_admin_service(hass, DOMAIN, "backfill", async_backfill, BACKFILL_SCHEMA)
+    async_register_admin_service(hass, DOMAIN, "retry_failed_ranges", async_retry_failed, ENTRY_SCHEMA)
+    async_register_admin_service(hass, DOMAIN, "reset_import_checkpoint", async_reset_checkpoint, ENTRY_SCHEMA)
+    async_register_admin_service(hass, DOMAIN, "download_bill_pdf", async_download_bill_pdf, DOWNLOAD_BILL_PDF_SCHEMA)
+    async_register_admin_service(hass, DOMAIN, "reparse_bill_pdfs", async_reparse_bill_pdfs, REPARSE_BILL_PDFS_SCHEMA)
+    async_register_admin_service(hass, DOMAIN, "set_ptr_event", async_set_ptr_event, SET_PTR_EVENT_SCHEMA)
+    async_register_admin_service(hass, DOMAIN, "clear_ptr_event", async_clear_ptr_event, ENTRY_SCHEMA)
+    async_register_admin_service(hass, DOMAIN, "acknowledge_ptr_event", async_acknowledge_ptr_event, ENTRY_SCHEMA)
 
 
 async def _async_resume_backfill(

@@ -648,6 +648,7 @@ class PGEApiClient:
                     url,
                     json=payload,
                     headers=headers,
+                    allow_redirects=False,
                     timeout=DEFAULT_TIMEOUT,
                 ) as resp:
                     if resp.status == 401:

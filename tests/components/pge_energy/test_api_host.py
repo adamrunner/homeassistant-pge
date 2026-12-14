@@ -201,11 +201,13 @@ def test_parse_host_override_rejects_unsafe_origins(raw: str) -> None:
         parse_host_override(raw)
 
 
-def test_foreign_host_requires_the_unsupported_opt_in() -> None:
+def test_foreign_host_cannot_be_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
     raw = "https://gw.example"
     with pytest.raises(HostOverrideError):
         parse_host_override(raw)
-    assert parse_host_override(raw, allow_foreign=True) == "https://gw.example"
+    monkeypatch.setenv("PGE_API_HOST_ALLOW_FOREIGN", "1")
+    monkeypatch.setenv(PGE_API_HOST_ENV, raw)
+    assert resolve_operator_override(None) is None
 
 
 def test_environment_override_wins_over_the_option(monkeypatch: pytest.MonkeyPatch) -> None:

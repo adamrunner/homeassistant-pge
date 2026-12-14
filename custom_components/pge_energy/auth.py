@@ -19,7 +19,6 @@ from .const import (
     CONF_ENCRYPTED_PERSON_ID,
     CONF_ENCRYPTED_PREMISE_ID,
     CONF_ENCRYPTED_SA_ID,
-    CONF_PASSWORD,
     CONF_REFRESH_CREDENTIAL,
     CONF_TOKEN_EXPIRES_AT,
     DOMAIN,
@@ -118,7 +117,7 @@ class PGEAuthManager:
     Design assumption: Apigee bearer tokens expire frequently — often within a
     single sync/backfill job. Credential mode therefore:
 
-    1. Prefers email/password login when a password is stored
+    1. Renews with the stored refresh token only
     2. Proactively renews when expiry is unknown or near
     3. Supports forced renewal (401 mid-request) under a lock so concurrent
        day fetches share one login and continue the running sync
@@ -134,7 +133,6 @@ class PGEAuthManager:
         token_expires_at: datetime | None = None,
         account_key: str | None = None,
         email: str | None = None,
-        password: str | None = None,
         refresh_credential: str | None = None,
         auth_mode: str = AUTH_MODE_CREDENTIAL,
         encrypted_account_number: str | None = None,
@@ -146,7 +144,6 @@ class PGEAuthManager:
         self._encrypted_person_id = encrypted_person_id
         self._account_id = account_id
         self._email = email
-        self._password = password
         self._refresh_credential = refresh_credential
         self._auth_mode = auth_mode
         self._encrypted_account_number = encrypted_account_number
@@ -187,10 +184,6 @@ class PGEAuthManager:
     @property
     def email(self) -> str | None:
         return self._email
-
-    @property
-    def password(self) -> str | None:
-        return self._password
 
     @property
     def auth_mode(self) -> str:
@@ -284,8 +277,6 @@ class PGEAuthManager:
             data[CONF_TOKEN_EXPIRES_AT] = self._token.expires_at.isoformat()
         if self._refresh_credential:
             data[CONF_REFRESH_CREDENTIAL] = self._refresh_credential
-        if self._password:
-            data[CONF_PASSWORD] = self._password
         if self._encrypted_account_number:
             data[CONF_ENCRYPTED_ACCOUNT_NUMBER] = self._encrypted_account_number
         if self._encrypted_premise_id:
@@ -341,7 +332,7 @@ class PGEAuthManager:
     async def ensure_valid_token(self, *, force: bool = False) -> str:
         """Return a usable access token, renewing when needed.
 
-        ``force=True`` always re-authenticates (use at the start of a sync job).
+        ``force=True`` always requests a new token.
         Otherwise renews when expired / near expiry / unknown expiry in
         credential mode. Concurrent callers share one renewal via the lock.
         """
@@ -376,23 +367,18 @@ class PGEAuthManager:
             raise PGEAuthenticationError("Token expired - reauthentication required")
 
     async def _async_renew_credential(self) -> None:
-        """Renew access token using stored email/password (preferred) or refresh."""
+        """Renew access token using only the refresh token."""
         from . import portal_auth
 
         self._raise_if_cognito_rate_limited()
 
-        if not self._password and not self._refresh_credential:
-            raise PGEAuthenticationError("No stored password or refresh credential — update PGE credentials")
+        if not self._refresh_credential:
+            raise PGEAuthenticationError("Missing refresh token — sign in again")
 
-        _LOGGER.info(
-            "Renewing PGE bearer token (password=%s refresh=%s)",
-            bool(self._password),
-            bool(self._refresh_credential),
-        )
         try:
             result = await portal_auth.async_login_or_refresh(
                 email=self._email or "",
-                password=self._password,
+                password=None,
                 refresh_credential=self._refresh_credential,
                 host_resolver=self.host_resolver,
             )

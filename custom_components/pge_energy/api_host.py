@@ -22,7 +22,6 @@ from .const import (
     APIGEE_CLIENT_ID,
     PGE_API_BILL_PDF_PATH,
     PGE_API_GRAPHQL_PATH,
-    PGE_API_HOST_ALLOW_FOREIGN_ENV,
     PGE_API_HOST_ENV,
     PGE_API_HOST_LABELS,
     PGE_API_HOST_SUFFIX,
@@ -97,13 +96,11 @@ class HostOverrideError(ValueError):
     """Operator host string failed the domain check."""
 
 
-def parse_host_override(raw: str | None, *, allow_foreign: bool = False) -> str | None:
+def parse_host_override(raw: str | None) -> str | None:
     """Return ``https://host`` or None.
 
     Blank clears the override. The host must be HTTPS, have no userinfo,
-    port, path, query, or fragment, and sit on the utility domain. A foreign
-    host is accepted only when ``allow_foreign`` is set. That path is
-    unsupported and stays off unless the operator opts in.
+    port, path, query, or fragment, and sit on the utility domain.
     """
     if raw is None:
         return None
@@ -122,7 +119,7 @@ def parse_host_override(raw: str | None, *, allow_foreign: bool = False) -> str 
         or parts.query
         or parts.fragment
         or not host
-        or not (on_domain or allow_foreign)
+        or not on_domain
     ):
         raise HostOverrideError("api_host_invalid")
     return f"https://{host.lower()}"
@@ -131,10 +128,9 @@ def parse_host_override(raw: str | None, *, allow_foreign: bool = False) -> str 
 def resolve_operator_override(option: str | None) -> str | None:
     """Environment wins over the config option. Invalid values are ignored."""
     env = os.environ.get(PGE_API_HOST_ENV)
-    allow_foreign = os.environ.get(PGE_API_HOST_ALLOW_FOREIGN_ENV) == "1"
     raw = env if isinstance(env, str) and env.strip() else option
     try:
-        return parse_host_override(raw, allow_foreign=allow_foreign)
+        return parse_host_override(raw)
     except HostOverrideError:
         _LOGGER.warning("Ignoring invalid PGE API host override")
         return None

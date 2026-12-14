@@ -257,6 +257,10 @@ async def _async_discover_billing_ids(
     return out
 
 
+class MissingRefreshTokenError(Exception):
+    """A login without a refresh token cannot support unattended sync."""
+
+
 class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 2
 
@@ -266,7 +270,6 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._account_id: str | None = None
         self._account_key: str | None = None
         self._email: str | None = None
-        self._password: str | None = None
         self._refresh_credential: str | None = None
         self._token_expires_at: datetime | None = None
         self._auth_mode = AUTH_MODE_CREDENTIAL
@@ -287,15 +290,18 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             self._email = user_input[CONF_EMAIL]
-            self._password = user_input[CONF_PASSWORD]
             self._auth_mode = AUTH_MODE_CREDENTIAL
             provided_account = _normalize_account_id(str(user_input.get(CONF_ACCOUNT_ID, "")))
             try:
                 result = await portal_auth.async_login_or_refresh(
                     email=self._email,
-                    password=self._password,
+                    password=user_input[CONF_PASSWORD],
                     refresh_credential=None,
                 )
+                if not result.refresh_credential:
+                    raise MissingRefreshTokenError
+            except MissingRefreshTokenError:
+                errors["base"] = "missing_refresh"
             except PGEMfaUnsupportedError:
                 errors["base"] = "mfa_unsupported"
             except PGECaptchaUnsupportedError:
@@ -351,6 +357,10 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     password=user_input[CONF_PASSWORD],
                     refresh_credential=None,
                 )
+                if not result.refresh_credential:
+                    raise MissingRefreshTokenError
+            except MissingRefreshTokenError:
+                errors["base"] = "missing_refresh"
             except PGEMfaUnsupportedError:
                 errors["base"] = "mfa_unsupported"
             except PGECaptchaUnsupportedError:
@@ -364,6 +374,13 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "unknown"
             else:
                 entry = self._get_reauth_entry()
+                if not result.account_ids or not _resolve_discovered_account_id(
+                    entry.data[CONF_ACCOUNT_ID], result.account_ids
+                ):
+                    return self.async_show_form(
+                        step_id="reauth_credential", data_schema=STEP_REAUTH_DATA_SCHEMA,
+                        errors={"base": "account_not_found"},
+                    )
                 update_data = {
                     **entry.data,
                     CONF_EMAIL: user_input[CONF_EMAIL],
@@ -374,10 +391,8 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     update_data[CONF_ENCRYPTED_PERSON_ID] = result.encrypted_person_id
                 if result.expires_at is not None:
                     update_data[CONF_TOKEN_EXPIRES_AT] = result.expires_at.isoformat()
-                if result.refresh_credential:
-                    update_data[CONF_REFRESH_CREDENTIAL] = result.refresh_credential
-                if user_input.get(CONF_PASSWORD):
-                    update_data[CONF_PASSWORD] = user_input[CONF_PASSWORD]
+                update_data[CONF_REFRESH_CREDENTIAL] = result.refresh_credential
+                update_data.pop(CONF_PASSWORD, None)
                 billing_ids = await _async_discover_billing_ids(
                     self.hass,
                     token=result.access_token,
@@ -440,9 +455,6 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             data[CONF_TOKEN_EXPIRES_AT] = self._token_expires_at.isoformat()
         if self._refresh_credential:
             data[CONF_REFRESH_CREDENTIAL] = self._refresh_credential
-        if self._password:
-            # Keep password as fallback when Cognito refresh expires/fails.
-            data[CONF_PASSWORD] = self._password
         if billing_ids:
             data.update(billing_ids)
 
@@ -903,6 +915,10 @@ class PGEOptionsFlow(config_entries.OptionsFlow):
                     password=user_input[CONF_PASSWORD],
                     refresh_credential=None,
                 )
+                if not result.refresh_credential:
+                    raise MissingRefreshTokenError
+            except MissingRefreshTokenError:
+                errors["base"] = "missing_refresh"
             except PGEMfaUnsupportedError:
                 errors["base"] = "mfa_unsupported"
             except PGECaptchaUnsupportedError:
@@ -915,6 +931,11 @@ class PGEOptionsFlow(config_entries.OptionsFlow):
                 _LOGGER.exception("Unexpected exception during options credential update")
                 errors["base"] = "unknown"
             else:
+                if not result.account_ids or not _resolve_discovered_account_id(account_id, result.account_ids):
+                    return self.async_show_form(
+                        step_id="credentials", data_schema=STEP_REAUTH_DATA_SCHEMA,
+                        errors={"base": "account_not_found"},
+                    )
                 update_data = {
                     **entry.data,
                     CONF_EMAIL: user_input[CONF_EMAIL],
@@ -925,11 +946,8 @@ class PGEOptionsFlow(config_entries.OptionsFlow):
                     update_data[CONF_ENCRYPTED_PERSON_ID] = result.encrypted_person_id
                 if result.expires_at is not None:
                     update_data[CONF_TOKEN_EXPIRES_AT] = result.expires_at.isoformat()
-                if result.refresh_credential:
-                    update_data[CONF_REFRESH_CREDENTIAL] = result.refresh_credential
-                if user_input.get(CONF_PASSWORD):
-                    # Persist alongside refresh so renew can fall back to password login.
-                    update_data[CONF_PASSWORD] = user_input[CONF_PASSWORD]
+                update_data[CONF_REFRESH_CREDENTIAL] = result.refresh_credential
+                update_data.pop(CONF_PASSWORD, None)
                 billing_ids = await _async_discover_billing_ids(
                     self.hass,
                     token=result.access_token,
@@ -949,8 +967,6 @@ class PGEOptionsFlow(config_entries.OptionsFlow):
                 return self.async_abort(reason="credentials_updated")
 
         email_default = str(entry.data.get(CONF_EMAIL) or "")
-        password_default = str(entry.data.get(CONF_PASSWORD) or "")
-        password_stored = bool(password_default)
         return self.async_show_form(
             step_id="credentials",
             data_schema=vol.Schema(
@@ -961,18 +977,11 @@ class PGEOptionsFlow(config_entries.OptionsFlow):
                     vol.Required(CONF_EMAIL, default=email_default): TextSelector(
                         TextSelectorConfig(type=TextSelectorType.EMAIL)
                     ),
-                    # Prefill stored password so the field shows dots and the
-                    # reveal control can show the saved value when toggled.
-                    vol.Required(CONF_PASSWORD, default=password_default): _PASSWORD_SELECTOR,
+                    vol.Required(CONF_PASSWORD): _PASSWORD_SELECTOR,
                 }
             ),
             description_placeholders={
                 "account_id": account_id,
-                "password_status": (
-                    "Password is saved and pre-filled below (masked). Use the eye icon to reveal or edit it."
-                    if password_stored
-                    else "Enter the PGE account password. After submit it stays saved and will be pre-filled next time."
-                ),
             },
             errors=errors,
         )

@@ -987,12 +987,8 @@ class PGECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # oldest days first. Fetch is lock-free; import_lock serializes recorder
         # writes with backfill chunks (never hass.async_block_till_done).
         tracking = self._refresh_job_active
-        backfill_running = self._backfill_in_progress or self._backfill_reserved
         try:
-            # Short-lived bearer: force a fresh login at the start of each poll
-            # unless backfill already holds a live token (avoid extra Cognito load).
-            force_login = self.auth_manager.auth_mode == "credential" and not backfill_running
-            await self.auth_manager.ensure_valid_token(force=force_login)
+            await self.auth_manager.ensure_valid_token()
             self.persist_auth_to_entry()
             self._reauth_requested = False
         except PGEMfaUnsupportedError as exc:
