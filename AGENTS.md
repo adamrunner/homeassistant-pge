@@ -1,3 +1,7 @@
+## Security fork overrides
+
+Use [FORK.md](FORK.md) on the hardened branch. Keep passwords out of config entries, runtime managers and form defaults. Require refresh tokens, keep PDFs private, retain admin checks and masked labels. Validate with the fork security tests after upstream merges. Live validation requires the account owner and is separate from offline testing. These rules override conflicting upstream notes below.
+
 ## Learned User Preferences
 
 - `AGENTS.md` is the canonical agent memory for this repo and it auto-loads — read it instead of grepping/globbing for `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, or other context files. Put everything an agent would otherwise have to rediscover (layout, commands, live-UAT workflow, conventions, gotchas, constraints) here, and update this file in the same turn as any substantive code change, folding in self-improvement tips: new failure modes, better tool choices, verification steps that would have caught the bug, dead ends not to repeat. Link rather than duplicate facts that also live in `docs/`.

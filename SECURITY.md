@@ -20,8 +20,8 @@
 
 | Data                                 | Location         | Notes                                                                      |
 | ------------------------------------ | ---------------- | -------------------------------------------------------------------------- |
-| Email / password or refresh secret   | HA config entry  | HA’s storage trust boundary                                                |
-| Short-lived access token             | Memory preferred | Persist only when renewal requires it                                      |
+| Email, account and refresh token   | HA config entry  | HA’s storage trust boundary                                                |
+| Short-lived access token             | HA config entry  | Protect config files and backups                                           |
 | Immutable `account_key`              | HA config entry  | Not derived from renewable person IDs                                      |
 | Encrypted account / premise / SA ids | HA config entry  | Opaque portal identifiers for billing/programs; redact in diagnostics/logs |
 | Import/backfill state                | HA `Store`       | No secrets; includes billing ledger offset checkpoint                      |
@@ -31,9 +31,9 @@
 
 `diagnostics.py` redacts tokens, person IDs, account IDs, email, password, refresh credentials, encrypted billing identifiers, and full `encrypted_bill_id` values via `async_redact_data`. Bill PDF diagnostics expose only counts, parse status codes, and truncated hashes — never raw extracted text.
 
-## Bill PDF files (`www/` / `/local/`)
+## Bill PDF files
 
-When **Download bill PDFs** is enabled, statement PDFs are written under `www/pge_energy/<account_key>/bills/`. Home Assistant serves these at `/local/pge_energy/...` **without authentication** if the instance is reachable. Users who expose HA to the internet should keep the toggle off or protect the instance (reverse proxy auth, VPN, etc.). Removing the integration does **not** auto-delete retained PDFs or normalized Store/recorder history. Normalized parse data in Store contains no customer name, service address, meter numbers, or raw PDF text.
+Optional downloads go to `.storage/pge_energy/<account_key>/bills/`. The integration creates no public download link. Protect backups and separately review files left under `www/` by earlier versions.
 
 ## Custom panel static paths and websocket
 
@@ -49,7 +49,7 @@ When **Download bill PDFs** is enabled, statement PDFs are written under `www/pg
 ## Options / reauth
 
 - **Sync settings** live in `entry.options` (polling, history, backfill flags, `include_billing` — no passwords).
-- **Update credentials** writes email/password or refresh secret into `entry.data` only (plus best-effort encrypted billing ids); never changes account number, immutable `account_key`, or statistic IDs (account number shown read-only).
+- **Update credentials** writes email and tokens into `entry.data` only (plus best-effort encrypted billing ids); never changes account number, immutable `account_key`, or statistic IDs (account number shown read-only).
 - Reauth uses email/password only (no token paste). Config-entry unique id is account-scoped so the same PGE account cannot be added twice.
 - A failed renew/poll must not wipe already-downloaded usage or billing: sensors keep last-known values, recorder statistics stay, and credential reauth is requested without destroying history.
 - Cognito InitiateAuth throttle / password-attempt lockout is treated as a rate limit (shared per-email cooldown): soft-fail without treating it as bad credentials or opening reauth. See [`docs/AUTH_DISCOVERY.md`](docs/AUTH_DISCOVERY.md).

@@ -1,3 +1,5 @@
+> **Security fork** — Read [FORK.md](FORK.md) for pre-install validation, security changes and upstream updates. The HACS repository below installs the original release. Use this branch for the hardened code.
+
 # Portland General Electric (PGE) Energy for Home Assistant
 
 ![PGE Energy for Home Assistant — imports Portland General Electric usage, cost, billing, Time of Day pricing, and outdoor temperature into the Home Assistant Energy dashboard and a first-party /pge panel](./assets/readme/hero.svg)
@@ -29,7 +31,7 @@ Home Assistant custom integration for **Portland General Electric (PGE)** — im
 
 1. Settings → Devices & Services → **Add Integration** → _Portland General Electric Energy Usage_.
 2. Enter PGE **email**, **password**, and **account number** (one entry per account).
-3. The same login can own multiple entries with different account numbers; each login's password is stored in that entry.
+3. The same login can own multiple entries with different account numbers; each entry stores tokens and discards the password.
 4. **MFA-enabled PGE accounts are not supported** — if PGE requires MFA or CAPTCHA, setup fails closed.
 
 Setup validates connectivity with an hourly request for yesterday, then the first sync backfills history.
@@ -77,7 +79,7 @@ _Usage — hourly kWh bars with a cost series, grid flow for solar accounts, plu
 ![Multi-account discovery — one login, multiple independent account entries](./assets/readme/multi-account.svg)
 
 - **Solar / net-metering** — signed HOURLY grid import/export split into `_consumption` / `_return` (and `_cost` / `_compensation`) for the Energy dashboard and panel.
-- **Unattended login** — PGE email/password (Cognito → Apigee), stored locally with automatic token renewal; rate limits soft-fail instead of locking your account.
+- **Unattended login** — Cognito refresh-token renewal without saving the password; rate limits soft-fail instead of locking your account.
 - **Resilient by default** — auth or sync failures keep your last-known sensors and recorder history; long backfills self-heal on stall; sync status always reaches a terminal state.
 
 ## How it works
@@ -660,9 +662,9 @@ The estimate sensors are PGE's projection (`getEnergyTrackerData`) and will not 
 
 ### Bill PDFs (opt-in)
 
-Enable **Download bill PDFs** in Configure → Sync settings (requires billing import; default **off**). After each billing sync the integration downloads eligible statement PDFs to `www/pge_energy/<account>/bills/`, parses them locally with `pypdf`, reconciles amount/kWh/period against GraphQL (**fail-closed** on mismatch), and imports 18 statement-dated `_bill_pdf_*` statistics. GraphQL billing sensors remain canonical; the PDF line-item sensors are disabled by default to reduce clutter.
+Enable **Download bill PDFs** in Configure → Sync settings (requires billing import; default **off**). After each billing sync the integration downloads eligible statement PDFs to `.storage/pge_energy/<account>/bills/`, parses them locally with `pypdf`, reconciles amount/kWh/period against GraphQL (**fail-closed** on mismatch), and imports 18 statement-dated `_bill_pdf_*` statistics. GraphQL billing sensors remain canonical; the PDF line-item sensors are disabled by default to reduce clutter.
 
-> PDFs under `www/…` are reachable at `/local/…` **without** HA login if your instance is exposed — see [`SECURITY.md`](SECURITY.md).
+> This fork keeps new bills outside the public web directory. See [SECURITY.md](SECURITY.md).
 
 ### Services
 
@@ -741,7 +743,7 @@ Time-of-Day rates are resolved per poll: manual overrides → effective-dated on
 
 ## Troubleshooting
 
-If PGE moves their API host, set `PGE_API_HOST` to an `https://` origin on `portlandgeneral.com`, or enter that origin under Configure, Sync settings, API host. Hosts outside that domain are ignored unless `PGE_API_HOST_ALLOW_FOREIGN=1`, which is unsupported.
+If PGE moves their API host, set `PGE_API_HOST` to an `https://` origin on `portlandgeneral.com`, or enter that origin under Configure, Sync settings, API host. Hosts outside that domain are ignored.
 
 Common issues, including quiet expected log warnings (`pypdf` layout warnings, caught soft-failures), `sqlite3.IntegrityError: UNIQUE constraint failed` on pre-0.7.4 installs, and the logger filters that keep Settings → System → Logs focused, are collected in [`docs/HA_TROUBLESHOOTING.md`](docs/HA_TROUBLESHOOTING.md).
 

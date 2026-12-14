@@ -1,0 +1,43 @@
+# Security fork
+
+Use `codex/security-hardening` for this fork. The `main` branch mirrors the upstream baseline. The starting point is spencerthayer/homeassistant-pge v0.12.19 at b73463f. Releases and HACS instructions for the original repository can reinstall upstream behavior.
+
+## Before installation
+
+Use Python 3.14 and Node 20.6 or newer. From the checkout, create a virtual environment if needed, install the pinned test dependencies and run the suite.
+
+```sh
+python3.14 -m venv .venv
+.venv/bin/python -m pip install -r requirements_test.txt
+bash scripts/run_tests.sh
+```
+
+For a live, read-only check on a trusted terminal, use a clean shell without PGE environment variables. The CLI accepts existing environment values before prompting. The password prompt hides input. No HA server or token is required.
+
+```sh
+.venv/bin/python -m custom_components.pge_energy.cli --ask validate
+```
+
+This signs in once, forces a Cognito refresh using only the returned refresh token, and requests yesterday’s hourly data for the first discovered account. It prints a masked account and usage summary. Check that the clipped interval count is plausible for the local day. An empty day can reflect publication lag. No credentials are saved by this command. A successful check does not establish the token lifetime. Stop on MFA or CAPTCHA challenges and keep account protections enabled.
+
+## What remains sensitive
+
+- Setup and reauthentication send the password over the HA connection to the integration, which signs in using Cognito. Use HTTPS or a trusted local tunnel. The integration discards the password after login. It requires a refresh token and prompts for another sign-in when renewal fails.
+- HA stores access and refresh tokens, email, account number and billing identifiers in its config entry. Protect the config directory and backups. The tokens have portal access without a documented read-only scope. Removing a legacy password from an entry cannot erase historical backups.
+- Service calls from users require administrator privileges. HA internal automations can still call them. HA administrators can see account details. Sensor labels show only the last four digits. Existing entity IDs, statistics and historical records are preserved.
+- Bill downloads default to off. New PDFs stay under `.storage/pge_energy/` without public links. Files already under `www/` are untouched. Tariff updates still parse public PDFs. Check the pinned pypdf release for advisories whenever updating.
+- Authenticated requests reject redirects and API host overrides are limited to HTTPS subdomains of portlandgeneral.com. A provider change can require a code update.
+
+## Bringing in updates
+
+Keep the fork branch as a sequence of commits over upstream history. Use a review branch so the tested version remains available.
+
+```sh
+git fetch upstream --tags
+git switch codex/security-hardening
+git switch -c codex/review-pge-update
+git log --oneline HEAD..upstream/main
+git merge --no-ff --no-commit upstream/main
+```
+
+For a release upgrade substitute its reviewed tag for upstream/main. Inspect the staged diff and resolve conflicts, especially auth, storage, service permissions, dependencies and any new network destinations. Reinstall test dependencies and rerun the suite above. Check the fork security tests, recorder tests and frontend results. Review release notes for migration changes. Use `git merge --abort` to cancel an in-progress merge. Once verified, commit the merge, fast-forward the fork branch to the review branch and push that branch to origin. Avoid force pushes. Use a new review branch name each time.
