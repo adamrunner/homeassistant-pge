@@ -104,7 +104,7 @@ sequenceDiagram
     loop Every 4h (Pacific clock)
         U->>A: ensure_valid_token()
         alt token expired
-            A->>C: REFRESH_TOKEN_AUTH
+            A->>C: GetTokensFromRefreshToken
             C-->>A: new token
         end
         A->>G: Bearer + headers

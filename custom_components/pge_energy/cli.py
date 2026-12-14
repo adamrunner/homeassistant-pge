@@ -137,6 +137,7 @@ async def _resolve_auth_manager(*, ask: bool) -> PGEAuthManager:
         account_key=generate_immutable_account_key(),
         email=email,
         refresh_credential=result.refresh_credential,
+        device_key=result.device_key,
         auth_mode="credential",
         token_expires_at=result.expires_at,
     )
@@ -166,6 +167,7 @@ async def _cmd_validate(args: argparse.Namespace) -> int:
         return EXIT_USAGE
 
     print("SIGN_IN_OK: PGE sign-in and account lookup succeeded.")
+    print(f"RENEWAL: GetTokensFromRefreshToken device_key_supplied={auth.has_device_key}")
     stage = "REFRESH"
     start, end = _yesterday_hourly_window()
     timeout = aiohttp.ClientTimeout(total=30)

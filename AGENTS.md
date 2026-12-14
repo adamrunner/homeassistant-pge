@@ -1,6 +1,6 @@
 ## Security fork overrides
 
-Use [FORK.md](FORK.md) on the hardened branch. Keep passwords out of config entries, runtime managers and form defaults. Require refresh tokens, keep PDFs private, retain admin checks and masked labels. Validate with the fork security tests after upstream merges. Distinguish initial sign-in from refresh failures in CLI diagnostics. Live validation requires the account owner and is separate from offline testing. These rules override conflicting upstream notes below.
+Use [FORK.md](FORK.md) on the hardened branch. Keep passwords out of config entries, runtime managers and form defaults. Require refresh tokens, keep PDFs private, retain admin checks and masked labels. Validate with the fork security tests after upstream merges. Use GetTokensFromRefreshToken and preserve rotated credentials even when the downstream portal request fails. Distinguish initial sign-in from refresh failures in CLI diagnostics. Live validation requires the account owner and is separate from offline testing. These rules override conflicting upstream notes below.
 
 ## Learned User Preferences
 

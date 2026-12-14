@@ -41,7 +41,7 @@ async def test_diagnostics_reports_safe_capture_status_and_current_version():
     )
     entry = MagicMock()
     entry.entry_id = "entry-1"
-    entry.data = {"email": "private@example.com", "bearer_token": "secret"}
+    entry.data = {"email": "private@example.com", "bearer_token": "secret", "cognito_device_key": "private"}
     entry.options = {CONF_CAPTURE_GRAPHQL_DIAGNOSTICS: True}
     hass = MagicMock()
     hass.version = "2026.7.0"
@@ -63,5 +63,6 @@ async def test_diagnostics_reports_safe_capture_status_and_current_version():
         "introspection_attempted": True,
         "captured_responses": 3,
     }
+    assert result["config_entry_data"]["cognito_device_key"] == "**REDACTED**"
     assert result["config_entry_data"]["email"] == "**REDACTED**"
     assert result["config_entry_data"]["bearer_token"] == "**REDACTED**"

@@ -28,6 +28,7 @@ CONF_INCLUDE_BILLING = "include_billing"
 DEFAULT_INCLUDE_BILLING = True
 CONF_EMAIL = "email"
 CONF_PASSWORD = "password"
+CONF_COGNITO_DEVICE_KEY = "cognito_device_key"
 CONF_REFRESH_CREDENTIAL = "refresh_credential"
 CONF_TOKEN_EXPIRES_AT = "token_expires_at"
 CONF_AUTH_MODE = "auth_mode"

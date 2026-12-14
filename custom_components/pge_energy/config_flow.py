@@ -43,6 +43,7 @@ from .const import (
     CONF_BILL_PDF_RETENTION,
     CONF_BILL_PDF_ROLLING_COUNT,
     CONF_CAPTURE_GRAPHQL_DIAGNOSTICS,
+    CONF_COGNITO_DEVICE_KEY,
     CONF_CORRECTION_WINDOW,
     CONF_DOWNLOAD_BILL_PDFS,
     CONF_EMAIL,
@@ -271,6 +272,7 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._account_key: str | None = None
         self._email: str | None = None
         self._refresh_credential: str | None = None
+        self._device_key: str | None = None
         self._token_expires_at: datetime | None = None
         self._auth_mode = AUTH_MODE_CREDENTIAL
         self._accounts: list[str] = []
@@ -317,6 +319,7 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._token = result.access_token
                 self._encrypted_person_id = result.encrypted_person_id or ""
                 self._refresh_credential = result.refresh_credential
+                self._device_key = result.device_key
                 self._token_expires_at = result.expires_at
                 self._accounts = result.account_ids
                 resolved = _resolve_discovered_account_id(provided_account, self._accounts)
@@ -393,6 +396,9 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     update_data[CONF_TOKEN_EXPIRES_AT] = result.expires_at.isoformat()
                 update_data[CONF_REFRESH_CREDENTIAL] = result.refresh_credential
                 update_data.pop(CONF_PASSWORD, None)
+                update_data.pop(CONF_COGNITO_DEVICE_KEY, None)
+                if result.device_key:
+                    update_data[CONF_COGNITO_DEVICE_KEY] = result.device_key
                 billing_ids = await _async_discover_billing_ids(
                     self.hass,
                     token=result.access_token,
@@ -453,6 +459,8 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         }
         if self._token_expires_at is not None:
             data[CONF_TOKEN_EXPIRES_AT] = self._token_expires_at.isoformat()
+        if self._device_key:
+            data[CONF_COGNITO_DEVICE_KEY] = self._device_key
         if self._refresh_credential:
             data[CONF_REFRESH_CREDENTIAL] = self._refresh_credential
         if billing_ids:
@@ -948,6 +956,9 @@ class PGEOptionsFlow(config_entries.OptionsFlow):
                     update_data[CONF_TOKEN_EXPIRES_AT] = result.expires_at.isoformat()
                 update_data[CONF_REFRESH_CREDENTIAL] = result.refresh_credential
                 update_data.pop(CONF_PASSWORD, None)
+                update_data.pop(CONF_COGNITO_DEVICE_KEY, None)
+                if result.device_key:
+                    update_data[CONF_COGNITO_DEVICE_KEY] = result.device_key
                 billing_ids = await _async_discover_billing_ids(
                     self.hass,
                     token=result.access_token,

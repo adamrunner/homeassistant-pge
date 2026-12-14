@@ -36,6 +36,7 @@ from .const import (
     CONF_AUTO_BACKFILL,
     CONF_BEARER_TOKEN,
     CONF_CAPTURE_GRAPHQL_DIAGNOSTICS,
+    CONF_COGNITO_DEVICE_KEY,
     CONF_EMAIL,
     CONF_ENCRYPTED_ACCOUNT_NUMBER,
     CONF_ENCRYPTED_PERSON_ID,
@@ -152,6 +153,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: PGEConfigEntry) -> bool:
         account_key=account_key,
         email=entry.data.get(CONF_EMAIL),
         refresh_credential=entry.data.get(CONF_REFRESH_CREDENTIAL),
+        device_key=entry.data.get(CONF_COGNITO_DEVICE_KEY),
         auth_mode=auth_mode,
         token_expires_at=_parse_expires_at(entry.data.get(CONF_TOKEN_EXPIRES_AT)),
         encrypted_account_number=entry.data.get(CONF_ENCRYPTED_ACCOUNT_NUMBER),
@@ -189,6 +191,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: PGEConfigEntry) -> bool:
     )
 
     coordinator = PGECoordinator(hass, entry, auth_manager, client)
+    auth_manager.on_rotation = coordinator.persist_auth_to_entry
     try:
         await coordinator.async_load_store()
     except TimeoutError as exc:

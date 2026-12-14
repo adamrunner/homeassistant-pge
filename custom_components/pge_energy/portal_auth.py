@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -99,11 +100,12 @@ query getAccountDetailList($params: AccountDetailListParams!) {
 
 @dataclass(frozen=True, slots=True)
 class PortalAuthResult:
-    access_token: str
+    access_token: str = field(repr=False)
     encrypted_person_id: str | None
     account_ids: list[str]
     expires_at: datetime | None
-    refresh_credential: str | None
+    refresh_credential: str | None = field(repr=False)
+    device_key: str | None = field(default=None, repr=False)
 
 
 def classify_challenge(payload: dict[str, Any]) -> None:
@@ -178,6 +180,10 @@ def _classify_cognito_error(payload: dict[str, Any], *, auth_flow: str = COGNITO
         )
     # Never echo provider messages, which may include identifiers.
     if auth_flow == COGNITO_REFRESH_FLOW:
+        if "device" in combined:
+            raise PGEAuthenticationError("Cognito requires a valid device for renewal")
+        if "refreshtokenreuse" in combined:
+            raise PGEAuthenticationError("Cognito rejected a previously rotated token")
         if "notauthorized" in combined or "usernotfound" in combined:
             raise PGEAuthenticationError("Cognito rejected the refresh token")
         if "invalidparameter" in combined:
@@ -549,6 +555,8 @@ async def _login_with_password(
 
     id_token = auth_result.get("IdToken")
     refresh_token = auth_result.get("RefreshToken")
+    metadata = auth_result.get("NewDeviceMetadata")
+    device_key = metadata.get("DeviceKey") if isinstance(metadata, dict) else None
     if not isinstance(id_token, str) or not id_token:
         raise PGEAuthenticationError("PGE Cognito response missing IdToken")
 
@@ -561,6 +569,7 @@ async def _login_with_password(
         account_ids=account_ids,
         expires_at=expires_at,
         refresh_credential=refresh_token if isinstance(refresh_token, str) else None,
+        device_key=device_key if isinstance(device_key, str) and device_key else None,
     )
 
 
@@ -568,18 +577,35 @@ async def _refresh_with_cognito_token(
     session: aiohttp.ClientSession,
     *,
     refresh_credential: str,
+    device_key: str | None = None,
+    on_rotation: Callable[[str], None] | None = None,
     host_resolver: ApiHostResolver | None = None,
 ) -> PortalAuthResult:
-    auth_result = await _cognito_initiate_auth(
+    # AWS supports this operation with and without refresh token rotation.
+    # Send only the key issued for this sign-in, never register a trusted device.
+    body = {"ClientId": COGNITO_CLIENT_ID, "RefreshToken": refresh_credential}
+    if device_key:
+        body["DeviceKey"] = device_key
+    status, payload = await _post_json(
         session,
-        auth_flow=COGNITO_REFRESH_FLOW,
-        auth_parameters={"REFRESH_TOKEN": refresh_credential},
+        COGNITO_URL,
+        headers=_cognito_headers("AWSCognitoIdentityProviderService.GetTokensFromRefreshToken"),
+        body=body,
     )
+    classify_challenge(payload)
+    auth_result = payload.get("AuthenticationResult")
+    if status != 200 or not isinstance(auth_result, dict):
+        _classify_cognito_error(payload, auth_flow=COGNITO_REFRESH_FLOW)
+        raise PGEAuthenticationError(f"Cognito token refresh failed (HTTP {status})")
     id_token = auth_result.get("IdToken")
     if not isinstance(id_token, str) or not id_token:
         raise PGEAuthenticationError("PGE Cognito refresh missing IdToken")
-    # RefreshToken is often omitted on REFRESH_TOKEN_AUTH; keep the prior credential.
     new_refresh = auth_result.get("RefreshToken")
+    if not isinstance(new_refresh, str) or not new_refresh:
+        new_refresh = refresh_credential
+    elif new_refresh != refresh_credential and on_rotation:
+        # The old token may already be invalid if the next PGE call fails.
+        on_rotation(new_refresh)
     resolver = host_resolver or get_resolver()
     access_token, expires_at = await _apigee_exchange_id_token(session, id_token, resolver)
     person_id, account_ids = await _discover_accounts(session, access_token, resolver.sticky)
@@ -588,7 +614,8 @@ async def _refresh_with_cognito_token(
         encrypted_person_id=person_id,
         account_ids=account_ids,
         expires_at=expires_at,
-        refresh_credential=new_refresh if isinstance(new_refresh, str) else refresh_credential,
+        refresh_credential=new_refresh,
+        device_key=device_key,
     )
 
 
@@ -597,6 +624,8 @@ async def async_login_or_refresh(
     email: str,
     password: str | None,
     refresh_credential: str | None,
+    device_key: str | None = None,
+    on_rotation: Callable[[str], None] | None = None,
     host_resolver: ApiHostResolver | None = None,
 ) -> PortalAuthResult:
     """Obtain a fresh Apigee bearer token.
@@ -629,6 +658,8 @@ async def async_login_or_refresh(
             return await _refresh_with_cognito_token(
                 session,
                 refresh_credential=refresh_credential,
+                device_key=device_key,
+                on_rotation=on_rotation,
                 host_resolver=host_resolver,
             )
 

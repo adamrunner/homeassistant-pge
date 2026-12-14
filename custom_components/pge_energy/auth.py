@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import logging
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -139,12 +140,15 @@ class PGEAuthManager:
         encrypted_premise_id: str | None = None,
         encrypted_sa_id: str | None = None,
         hass: Any | None = None,
+        device_key: str | None = None,
     ) -> None:
         self._token = PGEToken(access_token=token, expires_at=token_expires_at)
         self._encrypted_person_id = encrypted_person_id
         self._account_id = account_id
         self._email = email
         self._refresh_credential = refresh_credential
+        self._device_key = device_key
+        self.on_rotation: Callable[[], None] | None = None
         self._auth_mode = auth_mode
         self._encrypted_account_number = encrypted_account_number
         self._encrypted_premise_id = encrypted_premise_id
@@ -263,6 +267,10 @@ class PGEAuthManager:
             self._encrypted_sa_id = encrypted_sa_id
 
     @property
+    def has_device_key(self) -> bool:
+        return bool(self._device_key)
+
+    @property
     def refresh_credential(self) -> str | None:
         return self._refresh_credential
 
@@ -366,6 +374,11 @@ class PGEAuthManager:
                 return self._token.access_token
             raise PGEAuthenticationError("Token expired - reauthentication required")
 
+    def _accept_rotation(self, token: str) -> None:
+        self._refresh_credential = token
+        if self.on_rotation:
+            self.on_rotation()
+
     async def _async_renew_credential(self) -> None:
         """Renew access token using only the refresh token."""
         from . import portal_auth
@@ -380,6 +393,8 @@ class PGEAuthManager:
                 email=self._email or "",
                 password=None,
                 refresh_credential=self._refresh_credential,
+                device_key=self._device_key,
+                on_rotation=self._accept_rotation,
                 host_resolver=self.host_resolver,
             )
         except PGERateLimitError as exc:

@@ -322,6 +322,10 @@ class TestLoginOrRefresh:
             )
         assert result.access_token == "apigee-bearer-2"
         assert result.refresh_credential == "prior-refresh"
+        request = session.post.call_args_list[0].kwargs
+        assert request["headers"]["X-Amz-Target"].endswith(".GetTokensFromRefreshToken")
+        assert set(request["json"]) == {"ClientId", "RefreshToken"}
+        assert request["json"]["RefreshToken"] == "prior-refresh"
 
     @pytest.mark.asyncio
     async def test_password_preferred_over_refresh(self):
@@ -335,6 +339,7 @@ class TestLoginOrRefresh:
                             "IdToken": "id.jwt.token",
                             "AccessToken": "access.jwt.token",
                             "RefreshToken": "refresh-from-password",
+                            "NewDeviceMetadata": {"DeviceKey": "example-key"},
                             "ExpiresIn": 3600,
                             "TokenType": "Bearer",
                         }
@@ -372,6 +377,8 @@ class TestLoginOrRefresh:
             )
         assert result.access_token == "apigee-from-password"
         assert result.refresh_credential == "refresh-from-password"
+        assert result.device_key == "example-key"
+        assert "example-key" not in repr(result)
 
     @pytest.mark.asyncio
     async def test_connection_error_retries_then_succeeds(self, caplog):
@@ -1013,4 +1020,37 @@ async def test_refresh_rejection_never_blames_password():
     with pytest.raises(PGEAuthenticationError, match="rejected the refresh token") as error:
         await _cognito_initiate_auth(session, auth_flow="REFRESH_TOKEN_AUTH", auth_parameters={})
     assert "sensitive detail" not in str(error.value)
+    assert session.post.call_count == 1
+
+
+async def test_rotation_survives_portal_failure():
+    from custom_components.pge_energy.auth import PGEAuthManager
+
+    auth = PGEAuthManager("access", "person", "123", email="test@example.org",
+                          refresh_credential="old", device_key="issued-key")
+    saved = []
+    auth.on_rotation = lambda: saved.append(auth.persistable_auth_data()["refresh_credential"])
+    session = _mock_session_post([(200, {"AuthenticationResult": {"IdToken": "id", "RefreshToken": "new"}})])
+    with (
+        patch("custom_components.pge_energy.portal_auth.aiohttp.ClientSession", return_value=session),
+        patch("custom_components.pge_energy.portal_auth._apigee_exchange_id_token", side_effect=PGEConnectionError),
+        pytest.raises(PGEConnectionError),
+    ):
+        await auth.force_renew()
+    assert saved == ["new"]
+    assert auth.refresh_credential == "new"
+    request = session.post.call_args.kwargs
+    assert request["json"]["DeviceKey"] == "issued-key"
+    assert request["allow_redirects"] is False
+    assert session.post.call_count == 1
+
+
+async def test_device_error_does_not_expose_provider_text():
+    session = _mock_session_post([(400, {"__type": "NotAuthorizedException", "message": "Invalid device private-key"})])
+    with (
+        patch("custom_components.pge_energy.portal_auth.aiohttp.ClientSession", return_value=session),
+        pytest.raises(PGEAuthenticationError, match="valid device") as error,
+    ):
+        await async_login_or_refresh(email="test@example.org", password=None, refresh_credential="refresh")
+    assert "private-key" not in str(error.value)
     assert session.post.call_count == 1
