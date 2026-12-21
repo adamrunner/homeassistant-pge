@@ -17,7 +17,7 @@ Home Assistant custom integration for **Portland General Electric (PGE)** — im
 ### HACS (recommended)
 
 1. HACS → **⋯** → **Custom repositories**, add `https://github.com/spencerthayer/homeassistant-pge` with category **Integration**.
-2. Install **Portland General Electric Energy Usage** (version matches the latest GitHub Release, e.g. `0.12.21`).
+2. Install **Portland General Electric Energy Usage** (version matches the latest GitHub Release, e.g. `0.12.22`).
 3. Restart Home Assistant.
 
 ### Manual
@@ -665,6 +665,8 @@ Enable **Download bill PDFs** in Configure → Sync settings (requires billing i
 > PDFs under `www/…` are reachable at `/local/…` **without** HA login if your instance is exposed — see [`SECURITY.md`](SECURITY.md).
 
 ### Services
+
+User calls to PGE services require a Home Assistant administrator. Internal automations can still invoke them.
 
 All long-running services require `entry_id`:
 

@@ -68,3 +68,7 @@ This integration uses Portland General Electric’s customer portal API, which i
 ## Reporting
 
 Use GitHub private vulnerability reporting.
+
+## Service permissions
+
+User calls to PGE services require Home Assistant administrator privileges. Internal calls without a user context remain available to automations.

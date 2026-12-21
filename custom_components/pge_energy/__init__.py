@@ -16,6 +16,7 @@ from homeassistant.helpers import aiohttp_client
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.service import async_register_admin_service
 
 from .api import PGEApiClient
 from .api_host import apply_configured_host, forget_resolver
@@ -619,15 +620,15 @@ def _async_setup_services(hass: HomeAssistant) -> None:
             raise HomeAssistantError("Config entry not found")
         await coordinator.ptr.async_acknowledge_detection()
 
-    hass.services.async_register(DOMAIN, "refresh", async_refresh)
-    hass.services.async_register(DOMAIN, "backfill", async_backfill, BACKFILL_SCHEMA)
-    hass.services.async_register(DOMAIN, "retry_failed_ranges", async_retry_failed, ENTRY_SCHEMA)
-    hass.services.async_register(DOMAIN, "reset_import_checkpoint", async_reset_checkpoint, ENTRY_SCHEMA)
-    hass.services.async_register(DOMAIN, "download_bill_pdf", async_download_bill_pdf, DOWNLOAD_BILL_PDF_SCHEMA)
-    hass.services.async_register(DOMAIN, "reparse_bill_pdfs", async_reparse_bill_pdfs, REPARSE_BILL_PDFS_SCHEMA)
-    hass.services.async_register(DOMAIN, "set_ptr_event", async_set_ptr_event, SET_PTR_EVENT_SCHEMA)
-    hass.services.async_register(DOMAIN, "clear_ptr_event", async_clear_ptr_event, ENTRY_SCHEMA)
-    hass.services.async_register(DOMAIN, "acknowledge_ptr_event", async_acknowledge_ptr_event, ENTRY_SCHEMA)
+    async_register_admin_service(hass, DOMAIN, "refresh", async_refresh)
+    async_register_admin_service(hass, DOMAIN, "backfill", async_backfill, BACKFILL_SCHEMA)
+    async_register_admin_service(hass, DOMAIN, "retry_failed_ranges", async_retry_failed, ENTRY_SCHEMA)
+    async_register_admin_service(hass, DOMAIN, "reset_import_checkpoint", async_reset_checkpoint, ENTRY_SCHEMA)
+    async_register_admin_service(hass, DOMAIN, "download_bill_pdf", async_download_bill_pdf, DOWNLOAD_BILL_PDF_SCHEMA)
+    async_register_admin_service(hass, DOMAIN, "reparse_bill_pdfs", async_reparse_bill_pdfs, REPARSE_BILL_PDFS_SCHEMA)
+    async_register_admin_service(hass, DOMAIN, "set_ptr_event", async_set_ptr_event, SET_PTR_EVENT_SCHEMA)
+    async_register_admin_service(hass, DOMAIN, "clear_ptr_event", async_clear_ptr_event, ENTRY_SCHEMA)
+    async_register_admin_service(hass, DOMAIN, "acknowledge_ptr_event", async_acknowledge_ptr_event, ENTRY_SCHEMA)
 
 
 async def _async_resume_backfill(
