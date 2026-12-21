@@ -1027,8 +1027,9 @@ async def test_refresh_rejection_never_blames_password():
 async def test_rotation_survives_portal_failure():
     from custom_components.pge_energy.auth import PGEAuthManager
 
-    auth = PGEAuthManager("access", "person", "123", email="test@example.org",
-                          refresh_credential="old", device_key="issued-key")
+    auth = PGEAuthManager(
+        "access", "person", "123", email="test@example.org", refresh_credential="old", device_key="issued-key"
+    )
     saved = []
     auth.on_rotation = lambda: saved.append(auth.persistable_auth_data()["refresh_credential"])
     session = _mock_session_post([(200, {"AuthenticationResult": {"IdToken": "id", "RefreshToken": "new"}})])

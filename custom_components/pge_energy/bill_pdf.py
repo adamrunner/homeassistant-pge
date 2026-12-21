@@ -244,7 +244,7 @@ def _resolve_bill_pdf_path(hass: HomeAssistant, account_key: str, relpath: str) 
     if relpath.replace("\\", "/") != expected_relpath:
         raise ValueError("relpath does not match account_key")
     bills_dir = _bills_dir(hass, account_key)
-    target = (bills_dir / filename).resolve()
+    target = bills_dir / filename
     if not target.is_relative_to(bills_dir):
         raise ValueError("bill PDF path escapes bills directory")
     if target.is_symlink():

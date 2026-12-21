@@ -285,8 +285,9 @@ class TestCliLogin:
 
 def test_interactive_login_ignores_saved_credentials(monkeypatch):
     _set_credential_env(monkeypatch)
-    with patch("builtins.input", return_value=" fresh@example.org "), patch(
-        "getpass.getpass", return_value="  synthetic !  "
+    with (
+        patch("builtins.input", return_value=" fresh@example.org "),
+        patch("getpass.getpass", return_value="  synthetic !  "),
     ):
         assert cli._require_credential_creds(ask=True) == ("fresh@example.org", "  synthetic !  ")
 
@@ -294,7 +295,8 @@ def test_interactive_login_ignores_saved_credentials(monkeypatch):
 def test_failed_renewal_is_distinct_from_sign_in(monkeypatch, capsys):
     _set_credential_env(monkeypatch)
     with patch.object(
-        portal_auth, "async_login_or_refresh",
+        portal_auth,
+        "async_login_or_refresh",
         AsyncMock(side_effect=[_login_result(), PGEAuthenticationError("refresh token rejected")]),
     ) as login:
         assert cli.main(["validate"]) == cli.EXIT_AUTH

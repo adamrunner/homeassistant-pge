@@ -61,7 +61,7 @@ import {
   todHolidays,
   todPeriodForPacific,
   todWeekDays,
-} from "./data.js?v=0.12.19";
+} from "./data.js?v=0.12.22";
 import {
   baseloadFloor,
   cycleCumulative,
@@ -103,8 +103,8 @@ import {
   lineItemShares,
   treemapSlices,
   waterfallSteps,
-} from "./chart-series.js?v=0.12.19";
-import { FACTORY_RENDERERS, galleryRecordCurrent, openChartDialog, renderBaseloadHistory, renderBillExplainer, renderBillingCharts, renderInsights, renderLoadShape, renderPdfSolar, renderShiftSimulator, renderTodCharts, renderWeatherMoney, rerenderFactoryHosts, resumeChartDialog, runGalleryFactory, suspendChartDialog } from "./chart-gallery.js?v=0.12.19";
+} from "./chart-series.js?v=0.12.22";
+import { FACTORY_RENDERERS, galleryRecordCurrent, openChartDialog, renderBaseloadHistory, renderBillExplainer, renderBillingCharts, renderInsights, renderLoadShape, renderPdfSolar, renderShiftSimulator, renderTodCharts, renderWeatherMoney, rerenderFactoryHosts, resumeChartDialog, runGalleryFactory, suspendChartDialog } from "./chart-gallery.js?v=0.12.22";
 import {
   createBarChart,
   createLineChart,
@@ -115,9 +115,9 @@ import {
   ensureEcharts,
   renderHeatmap,
   seriesColors,
-} from "./charts.js?v=0.12.19";
-import { sparklineSvg } from "./svg-helpers.js?v=0.12.19";
-import { applyPanelTheme, todColors } from "./theme.js?v=0.12.19";
+} from "./charts.js?v=0.12.22";
+import { sparklineSvg } from "./svg-helpers.js?v=0.12.22";
+import { applyPanelTheme, todColors } from "./theme.js?v=0.12.22";
 
 /** @type {Record<string, string>} */
 export const PANEL_SECTION_ANCHORS = {
@@ -5496,14 +5496,13 @@ class PgeEnergyPanel extends HTMLElement {
 
   _renderBillPdfHeader() {
     const pdf = this._account?.bill_pdf;
-    if (!pdf?.url) return "";
+    if (!pdf?.parse_status) return "";
     const status = pdf.parse_status || "not_downloaded";
     const badge = this._billPdfStatusLabel(status);
     const advisories = (pdf.advisories || []).map((a) => this._escape(String(a))).join(", ");
     const warnings = (pdf.warnings || []).map((w) => this._escape(String(w))).join(", ");
     return `
       <div class="bill-pdf-header" style="margin:0 0 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-        <a class="button" href="${this._escape(pdf.url)}" target="_blank" rel="noopener">View bill PDF</a>
         <span class="badge">${this._escape(badge)}</span>
         ${advisories ? `<span class="muted stats-meta">Advisories: ${advisories}</span>` : ""}
         ${warnings ? `<span class="muted stats-meta">Warnings: ${warnings}</span>` : ""}

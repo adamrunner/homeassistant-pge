@@ -544,9 +544,7 @@ async def _srp_sign_in(session: aiohttp.ClientSession, email: str, password: str
     """Make one SRP sign-in attempt without registering a device."""
     # Use pycognito only for local SRP math. Supplying an inert client
     # prevents boto3 credential discovery. All HTTP stays in _post_json.
-    srp = await asyncio.to_thread(
-        AWSSRP, email, password, COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, client=object()
-    )
+    srp = await asyncio.to_thread(AWSSRP, email, password, COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, client=object())
     return await _cognito_initiate_auth(
         session,
         auth_flow=COGNITO_AUTH_FLOW,

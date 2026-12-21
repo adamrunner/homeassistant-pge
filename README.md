@@ -8,7 +8,7 @@ Home Assistant custom integration for **Portland General Electric (PGE)** — im
 
 > **Not Pacific Gas & Electric (PG&E).** This is for [Portland General Electric](https://portlandgeneral.com/) in Oregon. It does **not** work with California PG&E / Opower integrations.
 >
-> **Unsupported / unofficial:** MFA- and CAPTCHA-enabled PGE accounts are not supported (fail closed). The portal API is unofficial and may change without notice. Not affiliated with or endorsed by Portland General Electric.
+> **Unsupported / unofficial:** MFA- and CAPTCHA-enabled PGE accounts are not supported. Setup fails closed. If a later poll hits a CAPTCHA, already downloaded data stays and Home Assistant does not ask for the password again. The portal API is unofficial and may change without notice. Not affiliated with or endorsed by Portland General Electric.
 
 **Requires Home Assistant 2026.7.0+.**
 
@@ -19,7 +19,7 @@ Home Assistant custom integration for **Portland General Electric (PGE)** — im
 ### HACS (recommended)
 
 1. HACS → **⋯** → **Custom repositories**, add `https://github.com/spencerthayer/homeassistant-pge` with category **Integration**.
-2. Install **Portland General Electric Energy Usage** (version matches the latest GitHub Release, e.g. `0.12.19`).
+2. Install **Portland General Electric Energy Usage** (version matches the latest GitHub Release, e.g. `0.12.22`).
 3. Restart Home Assistant.
 
 ### Manual
@@ -33,7 +33,7 @@ Home Assistant custom integration for **Portland General Electric (PGE)** — im
 2. Enter PGE **email**, **password**, and **account number** (one entry per account).
 3. The same login can own multiple entries with different account numbers; each entry stores tokens and discards the password.
 4. For device-tracked accounts, review [ongoing registration](FORK.md#opt-in-registration-for-ongoing-sync) before opting in. PGE may automatically remember Home Assistant.
-5. **MFA-enabled PGE accounts are not supported** — if PGE requires MFA or CAPTCHA, setup fails closed.
+5. **MFA-enabled PGE accounts are not supported** — if PGE requires MFA or CAPTCHA, setup fails closed. A poll that later hits CAPTCHA keeps downloaded data and does not open a password prompt.
 
 Setup validates connectivity with an hourly request for yesterday, then the first sync backfills history.
 
@@ -94,31 +94,35 @@ PGE publishes usage **once overnight**, so a "stuck" latest interval near `01:00
 ```mermaid
 sequenceDiagram
     participant U as User / HA
-    participant C as Cognito<br/>(USER_PASSWORD_AUTH)
+    participant C as Cognito<br/>(USER_SRP_AUTH)
     participant A as Apigee<br/>(token exchange)
     participant G as GraphQL API<br/>(resolved PGE host)
 
     U->>C: email + SRP public value
     C-->>U: Password verifier challenge
     U->>C: SRP proof
+    C-->>U: ID token and refresh token
+    U->>A: ID token
+    A-->>U: Bearer token
+    U->>G: Discover accounts
     opt Explicit device registration
         U->>C: ConfirmDevice and test token renewal
     end
-    C-->>A: access token + encrypted IDs
-    A-->>U: Bearer token
 
     loop Every 4h (Pacific clock)
-        U->>A: ensure_valid_token()
+        U->>U: Check token expiry
         alt token expired
-            A->>C: GetTokensFromRefreshToken
-            C-->>A: new token
+            U->>C: GetTokensFromRefreshToken
+            C-->>U: New ID token and optional rotated refresh token
+            U->>A: ID token
+            A-->>U: Bearer token
         end
-        A->>G: Bearer + headers
-        G-->>A: JSON response
+        U->>G: Bearer + headers
+        G-->>U: JSON response
         A-->>U: parsed intervals / billing
     end
 
-    Note over U,G: MFA / CAPTCHA → fail closed<br/>Rate limit → soft-fail with cooldown<br/>401 → force renew once, then fail
+    Note over U,G: Setup MFA / CAPTCHA → fail closed<br/>Poll CAPTCHA → keep data, no password prompt<br/>Rate limit → soft-fail with cooldown<br/>401 → force renew once, then fail
 ```
 
 ### Data extraction pipeline
@@ -314,11 +318,11 @@ flowchart TD
 The Energy dashboard needs the external statistic. The lifetime sensors are a second series.
 
 1. Settings → Dashboards → Energy → **Add consumption**.
-2. Pick **`PGE <account> grid consumption`**.
+2. Pick **`PGE …1234 grid consumption`**.
    - The statistic id is `pge_energy:<account_key>_consumption`. Copy it from the `external_statistic_id` attribute on `sensor.pge_<account_number>_energy` (More info).
    - The middle segment is an opaque `account_key` hash. The account number is in the label, so search for that number ([#10](https://github.com/spencerthayer/homeassistant-pge/issues/10)).
 3. Leave **Lifetime import** (`sensor.pge_<account_number>_energy`) out of Grid consumption. That sensor is the lifetime total. Backfill and repairs write the external series.
-4. Solar / net-metered accounts: add **`PGE <account> return to grid`** (`pge_energy:<account_key>_return`) for **Return to grid**. Add **`PGE <account> energy cost`** and **`PGE <account> export compensation`** when those slots are wanted.
+4. Solar / net-metered accounts: add **`PGE …1234 return to grid`** (`pge_energy:<account_key>_return`) for **Return to grid**. Add **`PGE …1234 energy cost`** and **`PGE …1234 export compensation`** when those slots are wanted.
 
 Do **not** use for Grid consumption:
 
@@ -326,7 +330,7 @@ Do **not** use for Grid consumption:
 - `sensor.pge_*_hourly_energy` — latest closed hour tip only
 - `sensor.pge_*_current_day_energy` — Pacific day total that resets
 
-If the dashboard shows a huge negative kWh spike, the grid source is on the lifetime sensor. Switch it to **`PGE <account> grid consumption`**, and to **`PGE <account> return to grid`** when the account generates. Clear any stale orphaned `pge_energy:*` ids under Developer Tools → Statistics.
+If the dashboard shows a huge negative kWh spike, the grid source is on the lifetime sensor. Switch it to **`PGE …1234 grid consumption`**, and to **`PGE …1234 return to grid`** when the account generates. Clear any stale orphaned `pge_energy:*` ids under Developer Tools → Statistics.
 
 ### PGE panel `/pge`
 
@@ -336,7 +340,7 @@ The integration registers `/pge` and (for admin users, by default) a sidebar ite
 - **Sync status** — collapsible import progress and PGE publication gaps, placed immediately above Diagnostics.
 - **Usage** — combined multi-series chart. For generating accounts, **grid flow** bars go above zero for import and below zero for export (Opower/HA Energy style); the money line is **import cost**, or **net interval amount** (`cost − compensation`) when export credits are present in the range — an interval estimate, not PGE's statement credit bank. Ranges end at Pacific midnight of the current day. Fast-select: **24h / 3 days / 7 days / Month / This cycle / Last cycle**, with **More…** for `6h`/`12h`/`3mo`/`6mo`/`12mo`/YTD. **Range accounting** uses the same signed projection.
 - **Analytics** — weather vs usage (daily kWh vs outdoor °F) and cost intelligence (monthly average rate, billed vs payments).
-- **Billing** — balance, statements, lifetime totals, and programs; when bill PDFs are enabled, **View bill PDF** + **Statement details (PDF)**.
+- **Billing** — balance, statements, lifetime totals, and programs; when bill PDFs are enabled, parse status and **Statement details (PDF)**.
 - **Time of Day** — current E-TOU period/rate KPIs with a next-transition countdown, an enrollment badge, and the week schedule grid (Sun–Sat × 24h Pacific) highlighting the current hour. Usage is bucketed by period (energy, imported cost, TOD-priced, share, avg billed ¢/kWh). The local comparison **hero** is TOD-priced kWh vs **billed imported energy** for a window chosen **in the Time of Day section** (24h / 3 days / 7 days / Month / This cycle / Last cycle / More… / custom; default Last cycle; independent of the Usage chart range). A collapsed **How this was calculated** table also shows the offline/portal **rate-card** TOD vs Basic model (kWh × published/default ¢ — not billed). Official PGE `getRateCompare` savings stay a separate card when the portal returns them. Holiday/off-peak days for the current year are listed in a collapsed note.
 - Configure → **Panel** customizes the sidebar link (show/hide, title, icon), the admin gate, and the default landing section (including **Time of Day**). Hiding the link does **not** unregister `/pge` — it stays reachable by URL.
 
@@ -662,7 +666,7 @@ Stacked bill anatomy has a dollars or percent toggle. Percent mode is the former
 
 ### Billing & programs
 
-When **Import billing & programs** is on (default), the same device (`PGE <accountnum>`) gains balance, amount due, due date, last payment, current bill amount/kWh/period, previous balance/current charges, bill-period average temperature, YTD program savings, lifetime payments/billed, estimated current charges and next-bill (low/high) from PGE's own open-cycle projection, billing-cycle day/length, and binary sensors for Auto Pay, Paperless, Peak Time Rebates, Green Future, Time of Day, Smart Thermostat, and Habitat Support.
+When **Import billing & programs** is on (default), the same device (`PGE …1234`) gains balance, amount due, due date, last payment, current bill amount/kWh/period, previous balance/current charges, bill-period average temperature, YTD program savings, lifetime payments/billed, estimated current charges and next-bill (low/high) from PGE's own open-cycle projection, billing-cycle day/length, and binary sensors for Auto Pay, Paperless, Peak Time Rebates, Green Future, Time of Day, Smart Thermostat, and Habitat Support.
 
 The estimate sensors are PGE's projection (`getEnergyTrackerData`) and will not tie out against sums of imported hourly intervals; they stay unavailable until PGE reports `detailsAvailable`.
 
@@ -711,7 +715,7 @@ Every usage series is available in **both** forms:
 | Use case                                    | Pick                                                              |
 | ------------------------------------------- | ----------------------------------------------------------------- |
 | Entity picker, History, most Lovelace cards | `sensor.pge_<account_number>_energy` (**Lifetime import**) / `_return` (**Lifetime export**) / `_cost` (**Lifetime cost**) / `_compensation` (**Lifetime compensation**) / `_outdoor_temperature` |
-| Energy dashboard / statistics graphs        | **`PGE <account> grid consumption`** / **return to grid** / **energy cost** / **export compensation** (`pge_energy:<account_key>_consumption` / `_return` / `_cost` / `_compensation` / `_temperature`; see `external_statistic_id` on the lifetime import sensor) |
+| Energy dashboard / statistics graphs        | **`PGE …1234 grid consumption`** / **return to grid** / **energy cost** / **export compensation** (`pge_energy:<account_key>_consumption` / `_return` / `_cost` / `_compensation` / `_temperature`; see `external_statistic_id` on the lifetime import sensor) |
 
 | Sensor                                     | Description                                               |
 | ------------------------------------------ | --------------------------------------------------------- |
@@ -735,7 +739,7 @@ Time-of-Day rates are resolved per poll: manual overrides → effective-dated on
 
 ## Known limitations
 
-- **MFA / CAPTCHA accounts are unsupported** by design (fail closed).
+- **MFA / CAPTCHA accounts are unsupported** by design. Setup fails closed. A runtime CAPTCHA keeps retained data and does not request the password again.
 - Cognito login throttle / temporary password lockout is rate-limited with a shared per-email cooldown and soft-failed — the integration never hammers `InitiateAuth`.
 - **PGE publishes once overnight.** Hourly intervals for a Pacific day appear after midnight; a stuck `Latest available interval` near `01:00` PT during the day is expected. Polling is 4-hourly on a Pacific clock grid by default.
 - Hourly day responses include a +1 boundary hour at `day_end`; the integration clips to `[day_start, day_end)`.

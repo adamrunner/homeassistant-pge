@@ -1,6 +1,6 @@
 # Security fork
 
-Use `codex/security-hardening` for this fork. The `main` branch mirrors the upstream baseline. The starting point is spencerthayer/homeassistant-pge v0.12.19 at b73463f. Releases and HACS instructions for the original repository can reinstall upstream behavior.
+Use `codex/hardened-ha` for the combined HA build (fork version 0.12.22, upstream 0.12.21 at dd78665). Keep `codex/security-hardening` at 48d7a8a as the original rollback reference. The `main` branch mirrors the upstream baseline. The starting point is spencerthayer/homeassistant-pge v0.12.19 at b73463f. Releases and HACS instructions for the original repository can reinstall upstream behavior.
 
 ## Before installation
 
@@ -50,7 +50,7 @@ Keep the fork branch as a sequence of commits over upstream history. Use a revie
 
 ```sh
 git fetch upstream --tags
-git switch codex/security-hardening
+git switch codex/hardened-ha
 git switch -c codex/review-pge-update
 git log --oneline HEAD..upstream/main
 git merge --no-ff --no-commit upstream/main
