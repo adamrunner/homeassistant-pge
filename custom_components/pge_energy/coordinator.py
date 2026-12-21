@@ -1064,8 +1064,11 @@ class PGECoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "PGE terminal sync-status save timed out during soft-fail: %s",
                     message,
                 )
-        if auth_failed:
+        if auth_failed and not self._retired:
+            # Count terminal poll failures, never individual HTTP attempts.
+            self._import_store.consecutive_auth_failures += 1
             self._request_reauth()
+            await async_save_import_state(self.hass, self.entry.entry_id, self._import_store, critical=False)
         if self.has_retained_state:
             _LOGGER.error(
                 "PGE poll failed (%s) — keeping previously downloaded data; will retry",
@@ -1491,6 +1494,9 @@ class PGECoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 tracking=tracking,
             )
 
+        # An authenticated usage result, not just a cached bearer, ends the streak.
+        # A partial result can prove access even when some days are incomplete.
+        self._import_store.consecutive_auth_failures = 0
         if failed_days:
             # Partial success: keep structured failures, do not claim clean poll.
             self._last_api_error = f"failed_days={','.join(failed_days)}"

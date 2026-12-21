@@ -104,7 +104,7 @@ from .const import (
     STATISTIC_ID_SUFFIX_YTD_PROGRAM_SAVINGS,
 )
 from .coordinator import PGECoordinator
-from .entity import PGEBaseEntity
+from .entity import PGEBaseEntity, PGEHealthEntity
 from .models import UsageInterval
 from .options import get_entry_option
 from .statistics import _get_statistic_id
@@ -212,6 +212,7 @@ async def async_setup_entry(
         PGEYesterdayReturnSensor(coordinator, account_key),
         PGEYesterdayCostSensor(coordinator, account_key),
         PGEYesterdayCompensationSensor(coordinator, account_key),
+        PGEAuthFailureCountSensor(coordinator, account_key),
         PGELastUpdateSensor(coordinator, account_key),
         PGELatestIntervalSensor(coordinator, account_key),
         PGEDataAgeSensor(coordinator, account_key),
@@ -698,6 +699,20 @@ class PGEYesterdayCompensationSensor(PGEBaseEntity, SensorEntity):
     def native_value(self) -> float | None:
         start, end = _pacific_day_bounds_utc(1)
         return _sum_compensation(_intervals_in_range(self.coordinator.recent_intervals, start, end))
+
+
+class PGEAuthFailureCountSensor(PGEHealthEntity, SensorEntity):
+    _attr_name = "Consecutive authentication failures"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:account-alert"
+
+    def __init__(self, coordinator: PGECoordinator, account_key: str) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{account_key}_consecutive_auth_failures"
+
+    @property
+    def native_value(self) -> int:
+        return self.coordinator.import_store.consecutive_auth_failures
 
 
 class PGELastUpdateSensor(PGEBaseEntity, SensorEntity):

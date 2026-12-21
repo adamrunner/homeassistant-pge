@@ -32,3 +32,11 @@ class PGEBaseEntity(CoordinatorEntity[PGECoordinator], Entity):
         if self.coordinator.last_update_success:
             return True
         return self.coordinator.has_retained_state
+
+
+class PGEHealthEntity(PGEBaseEntity):
+    """Local diagnostics remain readable even when the first portal poll fails."""
+
+    @property
+    def available(self) -> bool:
+        return True
