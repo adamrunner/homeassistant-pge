@@ -38,6 +38,7 @@ from .const import (
     CONF_AUTO_BACKFILL,
     CONF_BEARER_TOKEN,
     CONF_CAPTURE_GRAPHQL_DIAGNOSTICS,
+    CONF_COGNITO_DEVICE_KEY,
     CONF_EMAIL,
     CONF_ENCRYPTED_ACCOUNT_NUMBER,
     CONF_ENCRYPTED_PERSON_ID,
@@ -58,6 +59,7 @@ from .const import (
 from .coordinator import PGECoordinator, clear_refresh_admission
 from .day_validation import clip_hourly_to_local_day, is_invalid_closed_day, validate_hourly_day
 from .device_lookup import async_device_for_entry
+from .device_registration import remove_owned
 from .options import (
     get_entry_option,
     history_incomplete,
@@ -209,6 +211,11 @@ def _parse_expires_at(raw: str | None) -> datetime | None:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: PGEConfigEntry) -> bool:
+    # Scrub entries created by stock releases before any network activity.
+    if CONF_PASSWORD in entry.data:
+        clean = dict(entry.data)
+        clean.pop(CONF_PASSWORD)
+        hass.config_entries.async_update_entry(entry, data=clean)
     token = entry.data.get(CONF_BEARER_TOKEN, "")
     encrypted_person_id = entry.data[CONF_ENCRYPTED_PERSON_ID]
     account_id = entry.data[CONF_ACCOUNT_ID]
@@ -221,8 +228,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: PGEConfigEntry) -> bool:
         account_id=account_id,
         account_key=account_key,
         email=entry.data.get(CONF_EMAIL),
-        password=entry.data.get(CONF_PASSWORD),
         refresh_credential=entry.data.get(CONF_REFRESH_CREDENTIAL),
+        device_key=entry.data.get(CONF_COGNITO_DEVICE_KEY),
         auth_mode=auth_mode,
         token_expires_at=_parse_expires_at(entry.data.get(CONF_TOKEN_EXPIRES_AT)),
         encrypted_account_number=entry.data.get(CONF_ENCRYPTED_ACCOUNT_NUMBER),
@@ -260,6 +267,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: PGEConfigEntry) -> bool:
     )
 
     coordinator = PGECoordinator(hass, entry, auth_manager, client)
+    auth_manager.on_rotation = coordinator.persist_auth_to_entry
     try:
         await coordinator.async_load_store()
     except TimeoutError as exc:
@@ -918,6 +926,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     clear_refresh_admission(entry.entry_id)
     clear_retired_import_object(entry.entry_id)
     _UPDATE_LISTENER_GENERATION.pop(entry.entry_id, None)
+    await remove_owned(hass, entry.data)
     account_key = entry.data.get(CONF_ACCOUNT_KEY)
     if not account_key:
         return

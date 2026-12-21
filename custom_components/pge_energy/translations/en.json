@@ -11,7 +11,11 @@
         "data": {
           "email": "Email",
           "password": "Password",
-          "account_id": "Account number"
+          "account_id": "Account number",
+          "register_device": "Register Home Assistant with PGE for ongoing renewal"
+        },
+        "data_description": {
+          "register_device": "PGE may automatically remember this device for MFA. Reconnecting replaces the old registration. Removal is best effort. The password is never saved."
         }
       },
       "reauth_credential": {
@@ -19,7 +23,11 @@
         "description": "Enter your PGE email and password. MFA accounts are unsupported. Account number stays fixed for this entry.",
         "data": {
           "email": "Email",
-          "password": "Password"
+          "password": "Password",
+          "register_device": "Register Home Assistant with PGE for ongoing renewal"
+        },
+        "data_description": {
+          "register_device": "PGE may automatically remember this device for MFA. Reconnecting replaces the old registration. Removal is best effort. The password is never saved."
         }
       }
     },
@@ -28,6 +36,9 @@
       "invalid_auth": "Invalid authentication credentials",
       "mfa_unsupported": "This PGE account requires MFA, which is not supported",
       "captcha_unsupported": "PGE login requires CAPTCHA/device challenge, which is not supported",
+      "registration_required": "PGE issued a device key. Select device registration to allow ongoing renewal, or cancel to leave the account unchanged.",
+      "registration_failed": "Could not verify device registration and renewal. Check notifications for any cleanup warning before retrying.",
+      "missing_refresh": "PGE did not issue a refresh token. The password was not saved. Sign in again.",
       "discovery_incomplete": "Email/password login is not ready yet — MFA/CAPTCHA accounts are unsupported; retry with a non-MFA PGE login",
       "no_accounts": "No PGE accounts were discovered for this login",
       "account_not_found": "That account number was not found for this login. Check the number, or add a separate entry with different credentials.",
@@ -131,14 +142,16 @@
       },
       "credentials": {
         "title": "Update PGE credentials",
-        "description": "Account {account_id} stays fixed. Email/password renew auth only; statistic IDs are unchanged. {password_status}",
+        "description": "Account {account_id} stays fixed. Email/password renew auth only; statistic IDs are unchanged.",
         "data": {
           "account_id": "Account number",
           "email": "Email",
-          "password": "Password"
+          "password": "Password",
+          "register_device": "Register Home Assistant with PGE for ongoing renewal"
         },
         "data_description": {
-          "password": "When a password is already saved, this field is pre-filled (masked). Use the eye icon to reveal it."
+          "password": "Used only to sign in. Home Assistant stores tokens and discards the password.",
+          "register_device": "PGE may automatically remember this device for MFA. Reconnecting replaces the old registration. Removal is best effort. The password is never saved."
         }
       }
     },
@@ -146,6 +159,10 @@
       "invalid_auth": "Invalid authentication credentials",
       "mfa_unsupported": "This PGE account requires MFA, which is not supported",
       "captcha_unsupported": "PGE login requires CAPTCHA/device challenge, which is not supported",
+      "account_not_found": "This login does not match the configured account.",
+      "registration_required": "PGE issued a device key. Select device registration to allow ongoing renewal, or cancel to leave the account unchanged.",
+      "registration_failed": "Could not verify device registration and renewal. Check notifications for any cleanup warning before retrying.",
+      "missing_refresh": "PGE did not issue a refresh token. The password was not saved. Sign in again.",
       "discovery_incomplete": "Email/password login is not ready yet",
       "history_start_required": "History start date is required when mode is From start date",
       "invalid_history_start": "History start date must be YYYY-MM-DD",

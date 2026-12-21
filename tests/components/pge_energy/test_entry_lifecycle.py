@@ -569,3 +569,41 @@ async def test_manual_refresh_runs_inside_reload_cooldown(monkeypatch):
         assert coord.auth_manager.ensure_valid_token.await_count == 2
         assert coord._refresh_job_active is False
         await _stop_hass(hass)
+
+
+async def test_rotation_survives_failed_exchange_without_reload():
+    from custom_components.pge_energy.auth import PGEAuthManager
+    from custom_components.pge_energy.const import CONF_REFRESH_CREDENTIAL
+
+    async with async_test_home_assistant(load_registries=False) as hass:
+        entry = _add_entry(hass)
+        reloads = _arm(hass, entry)
+        coord = _make_coordinator()
+        coord.hass = hass
+        coord.entry = entry
+        auth = PGEAuthManager(
+            "old-token",
+            "enc-person",
+            entry.data[CONF_ACCOUNT_ID],
+            auth_mode=AUTH_MODE_CREDENTIAL,
+            email="test@example.org",
+            refresh_credential="prior",
+        )
+        coord.auth_manager = auth
+        auth.on_rotation = coord.persist_auth_to_entry
+        with (
+            patch(
+                "custom_components.pge_energy.portal_auth._cognito_refresh",
+                AsyncMock(return_value={"IdToken": "id", "RefreshToken": "rotated"}),
+            ),
+            patch(
+                "custom_components.pge_energy.portal_auth._apigee_exchange_id_token",
+                AsyncMock(side_effect=PGEConnectionError("offline")),
+            ),
+            pytest.raises(PGEConnectionError),
+        ):
+            await auth.force_renew()
+        assert entry.data[CONF_REFRESH_CREDENTIAL] == "rotated"
+        assert CONF_PASSWORD not in entry.data
+        assert reloads == []
+        await _stop_hass(hass)

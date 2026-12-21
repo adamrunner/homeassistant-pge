@@ -1028,7 +1028,7 @@ async def test_poll_auth_error_reports_reason_and_type(cause, usage_error, renew
     assert "keeping previously downloaded data" in caplog.text
     assert "will retry" in caplog.text
     assert detail in (coord.sync_progress.error or "")
-    assert coord.auth_manager.ensure_valid_token.await_args_list[0].kwargs.get("force") is True
+    assert coord.auth_manager.ensure_valid_token.await_args_list[0].kwargs.get("force", False) is False
     assert len(tasks) == 1
     coord.hass.config_entries.flow.async_init.assert_awaited_once()
     if usage_error is not None:
@@ -1194,7 +1194,7 @@ async def test_mfa_during_usage_renewal_raises_config_entry_auth_failed():
     coord.hass.config_entries.flow.async_init.assert_not_called()
     assert coord._reauth_requested is False
     assert coord.recent_intervals == prior
-    assert coord.auth_manager.ensure_valid_token.await_args_list[0].kwargs.get("force") is False
+    assert coord.auth_manager.ensure_valid_token.await_args_list[0].kwargs.get("force", False) is False
     coord.auth_manager.force_renew.assert_awaited_once()
 
 
@@ -1299,7 +1299,7 @@ async def test_auth_reauth_debounce_resets_after_success():
     await _drain(tasks)
     assert coord._reauth_requested is False
     assert len(tasks) == 1
-    assert coord.auth_manager.ensure_valid_token.await_args_list[0].kwargs.get("force") is True
+    assert coord.auth_manager.ensure_valid_token.await_args_list[0].kwargs.get("force", False) is False
 
     coord.auth_manager.ensure_valid_token = AsyncMock(side_effect=auth_error)
     clear_refresh_admission()
@@ -1416,4 +1416,4 @@ async def test_backfill_poll_does_not_force_credential_login():
         await coord._async_update_data()
     finally:
         await _drain(tasks)
-    assert coord.auth_manager.ensure_valid_token.await_args_list[0].kwargs.get("force") is False
+    assert coord.auth_manager.ensure_valid_token.await_args_list[0].kwargs.get("force", False) is False

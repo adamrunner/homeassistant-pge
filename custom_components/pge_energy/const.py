@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from enum import StrEnum
 
 DOMAIN = "pge_energy"
-VERSION = "0.12.21"
+VERSION = "0.13.0"
 PLATFORMS = ["sensor", "binary_sensor"]
 
 # Custom panel (registered once per HA instance, not per entry).
@@ -28,6 +28,7 @@ CONF_INCLUDE_BILLING = "include_billing"
 DEFAULT_INCLUDE_BILLING = True
 CONF_EMAIL = "email"
 CONF_PASSWORD = "password"
+CONF_COGNITO_DEVICE_KEY = "cognito_device_key"
 CONF_REFRESH_CREDENTIAL = "refresh_credential"
 CONF_TOKEN_EXPIRES_AT = "token_expires_at"
 CONF_AUTH_MODE = "auth_mode"

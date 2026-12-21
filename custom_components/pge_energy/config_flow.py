@@ -8,7 +8,7 @@ from typing import Any
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.data_entry_flow import FlowResult
+from homeassistant.data_entry_flow import AbortFlow, FlowResult
 from homeassistant.helpers import aiohttp_client
 from homeassistant.helpers.selector import (
     BooleanSelector,
@@ -25,6 +25,7 @@ from homeassistant.helpers.selector import (
     TimeSelector,
 )
 
+from . import device_registration as devices
 from . import portal_auth
 from .api import PGEApiClient
 from .api_host import HostOverrideError, parse_host_override
@@ -43,6 +44,7 @@ from .const import (
     CONF_BILL_PDF_RETENTION,
     CONF_BILL_PDF_ROLLING_COUNT,
     CONF_CAPTURE_GRAPHQL_DIAGNOSTICS,
+    CONF_COGNITO_DEVICE_KEY,
     CONF_CORRECTION_WINDOW,
     CONF_DOWNLOAD_BILL_PDFS,
     CONF_EMAIL,
@@ -144,6 +146,7 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_EMAIL): TextSelector(TextSelectorConfig(type=TextSelectorType.EMAIL)),
         vol.Required(CONF_PASSWORD): _PASSWORD_SELECTOR,
+        vol.Optional(devices.OPT_IN, default=False): BooleanSelector(),
         vol.Required(CONF_ACCOUNT_ID): TextSelector(TextSelectorConfig(type=TextSelectorType.TEXT)),
     }
 )
@@ -152,6 +155,7 @@ STEP_REAUTH_DATA_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_EMAIL): TextSelector(TextSelectorConfig(type=TextSelectorType.EMAIL)),
         vol.Required(CONF_PASSWORD): _PASSWORD_SELECTOR,
+        vol.Optional(devices.OPT_IN, default=False): BooleanSelector(),
     }
 )
 
@@ -257,6 +261,63 @@ async def _async_discover_billing_ids(
     return out
 
 
+async def _replace_credentials(
+    hass: HomeAssistant,
+    entry: config_entries.ConfigEntry,
+    login: portal_auth.PortalAuthResult,
+    user_input: dict[str, Any],
+) -> None:
+    """Use the same transaction for HA reauthentication and the options form."""
+    old = dict(entry.data)
+    account_id = old[CONF_ACCOUNT_ID]
+    account_key = old.get(CONF_ACCOUNT_KEY, "")
+    async with devices.verified(hass, login, user_input.get(devices.OPT_IN, False), account_id) as (result, name):
+        person = result.encrypted_person_id or old.get(CONF_ENCRYPTED_PERSON_ID, "")
+        if name:
+            await _validate_usage_for_account(
+                hass,
+                token=result.access_token,
+                encrypted_person_id=person,
+                account_id=account_id,
+                account_key=account_key,
+            )
+        data = dict(old)
+        for field in (CONF_PASSWORD, CONF_COGNITO_DEVICE_KEY, CONF_TOKEN_EXPIRES_AT, devices.DEVICE_NAME):
+            data.pop(field, None)
+        data.update(
+            {
+                CONF_EMAIL: user_input[CONF_EMAIL],
+                CONF_AUTH_MODE: AUTH_MODE_CREDENTIAL,
+                CONF_BEARER_TOKEN: result.access_token,
+                CONF_REFRESH_CREDENTIAL: result.refresh_credential,
+                CONF_ENCRYPTED_PERSON_ID: person,
+            }
+        )
+        if result.expires_at is not None:
+            data[CONF_TOKEN_EXPIRES_AT] = result.expires_at.isoformat()
+        if name:
+            data[devices.DEVICE_NAME] = name
+            data[CONF_COGNITO_DEVICE_KEY] = result.device_key
+        data.update(
+            await _async_discover_billing_ids(
+                hass,
+                token=result.access_token,
+                encrypted_person_id=person,
+                account_id=account_id,
+                account_key=account_key,
+                token_expires_at=result.expires_at,
+            )
+        )
+        hass.config_entries.async_update_entry(entry, data=data, title=pge_display_name(account_id))
+    if old.get(CONF_COGNITO_DEVICE_KEY) != result.device_key:
+        await devices.remove_owned(hass, old, login.cognito_access)
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+class MissingRefreshTokenError(Exception):
+    """A login without a refresh token cannot support unattended sync."""
+
+
 class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 2
 
@@ -266,8 +327,9 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._account_id: str | None = None
         self._account_key: str | None = None
         self._email: str | None = None
-        self._password: str | None = None
         self._refresh_credential: str | None = None
+        self._device_key: str | None = None
+        self._device_name: str | None = None
         self._token_expires_at: datetime | None = None
         self._auth_mode = AUTH_MODE_CREDENTIAL
         self._accounts: list[str] = []
@@ -287,15 +349,18 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             self._email = user_input[CONF_EMAIL]
-            self._password = user_input[CONF_PASSWORD]
             self._auth_mode = AUTH_MODE_CREDENTIAL
             provided_account = _normalize_account_id(str(user_input.get(CONF_ACCOUNT_ID, "")))
             try:
                 result = await portal_auth.async_login_or_refresh(
                     email=self._email,
-                    password=self._password,
+                    password=user_input[CONF_PASSWORD],
                     refresh_credential=None,
                 )
+                if not result.refresh_credential:
+                    raise MissingRefreshTokenError
+            except MissingRefreshTokenError:
+                errors["base"] = "missing_refresh"
             except PGEMfaUnsupportedError:
                 errors["base"] = "mfa_unsupported"
             except PGECaptchaUnsupportedError:
@@ -308,10 +373,6 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 _LOGGER.exception("Unexpected exception during credential setup")
                 errors["base"] = "unknown"
             else:
-                self._token = result.access_token
-                self._encrypted_person_id = result.encrypted_person_id or ""
-                self._refresh_credential = result.refresh_credential
-                self._token_expires_at = result.expires_at
                 self._accounts = result.account_ids
                 resolved = _resolve_discovered_account_id(provided_account, self._accounts)
                 if resolved is None:
@@ -320,7 +381,11 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     self._account_id = resolved
                     self._account_key = generate_stable_account_key(resolved)
                     try:
-                        return await self._async_finish_credential_entry()
+                        return await self._async_finish_credential_entry(result, user_input.get(devices.OPT_IN, False))
+                    except devices.RegistrationError as exc:
+                        errors["base"] = str(exc)
+                    except AbortFlow:
+                        raise
                     except PGEAuthenticationError:
                         errors["base"] = "invalid_auth"
                     except (PGEConnectionError, ValueError):
@@ -351,6 +416,10 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     password=user_input[CONF_PASSWORD],
                     refresh_credential=None,
                 )
+                if not result.refresh_credential:
+                    raise MissingRefreshTokenError
+            except MissingRefreshTokenError:
+                errors["base"] = "missing_refresh"
             except PGEMfaUnsupportedError:
                 errors["base"] = "mfa_unsupported"
             except PGECaptchaUnsupportedError:
@@ -364,33 +433,20 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "unknown"
             else:
                 entry = self._get_reauth_entry()
-                update_data = {
-                    **entry.data,
-                    CONF_EMAIL: user_input[CONF_EMAIL],
-                    CONF_BEARER_TOKEN: result.access_token,
-                    CONF_AUTH_MODE: AUTH_MODE_CREDENTIAL,
-                }
-                if result.encrypted_person_id:
-                    update_data[CONF_ENCRYPTED_PERSON_ID] = result.encrypted_person_id
-                if result.expires_at is not None:
-                    update_data[CONF_TOKEN_EXPIRES_AT] = result.expires_at.isoformat()
-                if result.refresh_credential:
-                    update_data[CONF_REFRESH_CREDENTIAL] = result.refresh_credential
-                if user_input.get(CONF_PASSWORD):
-                    update_data[CONF_PASSWORD] = user_input[CONF_PASSWORD]
-                billing_ids = await _async_discover_billing_ids(
-                    self.hass,
-                    token=result.access_token,
-                    encrypted_person_id=result.encrypted_person_id or update_data.get(CONF_ENCRYPTED_PERSON_ID, ""),
-                    account_id=str(entry.data.get(CONF_ACCOUNT_ID, "")),
-                    account_key=str(entry.data.get(CONF_ACCOUNT_KEY, "")),
-                    token_expires_at=result.expires_at,
-                )
-                update_data.update(billing_ids)
-                # Never change account_key / unique id on reauth.
-                self.hass.config_entries.async_update_entry(entry, data=update_data)
-                await self.hass.config_entries.async_reload(entry.entry_id)
-                return self.async_abort(reason="reauth_successful")
+                if not result.account_ids or not _resolve_discovered_account_id(
+                    entry.data[CONF_ACCOUNT_ID], result.account_ids
+                ):
+                    return self.async_show_form(
+                        step_id="reauth_credential",
+                        data_schema=STEP_REAUTH_DATA_SCHEMA,
+                        errors={"base": "account_not_found"},
+                    )
+                try:
+                    await _replace_credentials(self.hass, entry, result, user_input)
+                except devices.RegistrationError as exc:
+                    errors["base"] = str(exc)
+                else:
+                    return self.async_abort(reason="reauth_successful")
 
         return self.async_show_form(
             step_id="reauth_credential",
@@ -398,31 +454,34 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def _async_finish_credential_entry(self) -> FlowResult:
-        assert self._email is not None
-        assert self._token is not None
+    async def _async_finish_credential_entry(self, login: portal_auth.PortalAuthResult, allowed: bool) -> FlowResult:
         assert self._account_id is not None
         assert self._account_key is not None
-        assert self._encrypted_person_id is not None
-
-        await _validate_usage_for_account(
-            self.hass,
-            token=self._token,
-            encrypted_person_id=self._encrypted_person_id,
-            account_id=self._account_id,
-            account_key=self._account_key,
-        )
-        billing_ids = await _async_discover_billing_ids(
-            self.hass,
-            token=self._token,
-            encrypted_person_id=self._encrypted_person_id,
-            account_id=self._account_id,
-            account_key=self._account_key,
-            token_expires_at=self._token_expires_at,
-        )
         await self.async_set_unique_id(_account_unique_id(self._account_id))
         self._abort_if_unique_id_configured()
-        return self._create_entry(billing_ids=billing_ids)
+        async with devices.verified(self.hass, login, allowed, self._account_id) as (result, name):
+            self._token = result.access_token
+            self._encrypted_person_id = result.encrypted_person_id or ""
+            self._refresh_credential = result.refresh_credential
+            self._device_key = result.device_key
+            self._device_name = name
+            self._token_expires_at = result.expires_at
+            await _validate_usage_for_account(
+                self.hass,
+                token=self._token,
+                encrypted_person_id=self._encrypted_person_id,
+                account_id=self._account_id,
+                account_key=self._account_key,
+            )
+            billing_ids = await _async_discover_billing_ids(
+                self.hass,
+                token=self._token,
+                encrypted_person_id=self._encrypted_person_id,
+                account_id=self._account_id,
+                account_key=self._account_key,
+                token_expires_at=self._token_expires_at,
+            )
+            return self._create_entry(billing_ids=billing_ids)
 
     def _create_entry(self, *, billing_ids: dict[str, str] | None = None) -> FlowResult:
         assert self._account_id is not None
@@ -438,11 +497,12 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         }
         if self._token_expires_at is not None:
             data[CONF_TOKEN_EXPIRES_AT] = self._token_expires_at.isoformat()
+        if self._device_name:
+            data[devices.DEVICE_NAME] = self._device_name
+        if self._device_key:
+            data[CONF_COGNITO_DEVICE_KEY] = self._device_key
         if self._refresh_credential:
             data[CONF_REFRESH_CREDENTIAL] = self._refresh_credential
-        if self._password:
-            # Keep password as fallback when Cognito refresh expires/fails.
-            data[CONF_PASSWORD] = self._password
         if billing_ids:
             data.update(billing_ids)
 
@@ -903,6 +963,10 @@ class PGEOptionsFlow(config_entries.OptionsFlow):
                     password=user_input[CONF_PASSWORD],
                     refresh_credential=None,
                 )
+                if not result.refresh_credential:
+                    raise MissingRefreshTokenError
+            except MissingRefreshTokenError:
+                errors["base"] = "missing_refresh"
             except PGEMfaUnsupportedError:
                 errors["base"] = "mfa_unsupported"
             except PGECaptchaUnsupportedError:
@@ -915,42 +979,20 @@ class PGEOptionsFlow(config_entries.OptionsFlow):
                 _LOGGER.exception("Unexpected exception during options credential update")
                 errors["base"] = "unknown"
             else:
-                update_data = {
-                    **entry.data,
-                    CONF_EMAIL: user_input[CONF_EMAIL],
-                    CONF_BEARER_TOKEN: result.access_token,
-                    CONF_AUTH_MODE: AUTH_MODE_CREDENTIAL,
-                }
-                if result.encrypted_person_id:
-                    update_data[CONF_ENCRYPTED_PERSON_ID] = result.encrypted_person_id
-                if result.expires_at is not None:
-                    update_data[CONF_TOKEN_EXPIRES_AT] = result.expires_at.isoformat()
-                if result.refresh_credential:
-                    update_data[CONF_REFRESH_CREDENTIAL] = result.refresh_credential
-                if user_input.get(CONF_PASSWORD):
-                    # Persist alongside refresh so renew can fall back to password login.
-                    update_data[CONF_PASSWORD] = user_input[CONF_PASSWORD]
-                billing_ids = await _async_discover_billing_ids(
-                    self.hass,
-                    token=result.access_token,
-                    encrypted_person_id=result.encrypted_person_id or update_data.get(CONF_ENCRYPTED_PERSON_ID, ""),
-                    account_id=account_id,
-                    account_key=str(entry.data.get(CONF_ACCOUNT_KEY, "")),
-                    token_expires_at=result.expires_at,
-                )
-                update_data.update(billing_ids)
-                # Never change account_id / account_key / unique_id from options.
-                self.hass.config_entries.async_update_entry(
-                    entry,
-                    data=update_data,
-                    title=pge_display_name(account_id),
-                )
-                await self.hass.config_entries.async_reload(entry.entry_id)
-                return self.async_abort(reason="credentials_updated")
+                if not result.account_ids or not _resolve_discovered_account_id(account_id, result.account_ids):
+                    return self.async_show_form(
+                        step_id="credentials",
+                        data_schema=STEP_REAUTH_DATA_SCHEMA,
+                        errors={"base": "account_not_found"},
+                    )
+                try:
+                    await _replace_credentials(self.hass, entry, result, user_input)
+                except devices.RegistrationError as exc:
+                    errors["base"] = str(exc)
+                else:
+                    return self.async_abort(reason="credentials_updated")
 
         email_default = str(entry.data.get(CONF_EMAIL) or "")
-        password_default = str(entry.data.get(CONF_PASSWORD) or "")
-        password_stored = bool(password_default)
         return self.async_show_form(
             step_id="credentials",
             data_schema=vol.Schema(
@@ -961,18 +1003,12 @@ class PGEOptionsFlow(config_entries.OptionsFlow):
                     vol.Required(CONF_EMAIL, default=email_default): TextSelector(
                         TextSelectorConfig(type=TextSelectorType.EMAIL)
                     ),
-                    # Prefill stored password so the field shows dots and the
-                    # reveal control can show the saved value when toggled.
-                    vol.Required(CONF_PASSWORD, default=password_default): _PASSWORD_SELECTOR,
+                    vol.Required(CONF_PASSWORD): _PASSWORD_SELECTOR,
+                    vol.Optional(devices.OPT_IN, default=False): BooleanSelector(),
                 }
             ),
             description_placeholders={
                 "account_id": account_id,
-                "password_status": (
-                    "Password is saved and pre-filled below (masked). Use the eye icon to reveal or edit it."
-                    if password_stored
-                    else "Enter the PGE account password. After submit it stays saved and will be pre-filled next time."
-                ),
             },
             errors=errors,
         )

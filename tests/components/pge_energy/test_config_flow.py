@@ -3,6 +3,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import voluptuous as vol
 
 from custom_components.pge_energy.config_flow import (
     STEP_USER_DATA_SCHEMA,
@@ -174,7 +175,7 @@ class TestPGEConfigFlow:
             encrypted_person_id="enc",
             account_ids=["1122334455"],
             expires_at=None,
-            refresh_credential=None,
+            refresh_credential="refresh",
         )
         with patch(
             "custom_components.pge_energy.config_flow.portal_auth.async_login_or_refresh",
@@ -231,17 +232,16 @@ class TestPGEConfigFlow:
         flow._account_id = "test_acct"
         flow._account_key = "ffffffff00000000"
         flow._email = "user@example.com"
-        flow._password = "secret"
         flow._auth_mode = AUTH_MODE_CREDENTIAL
 
         result = flow._create_entry()
         assert result["data"][CONF_AUTH_MODE] == AUTH_MODE_CREDENTIAL
         assert result["data"][CONF_EMAIL] == "user@example.com"
-        assert result["data"][CONF_PASSWORD] == "secret"
+        assert CONF_PASSWORD not in result["data"]
         assert result["data"][CONF_BEARER_TOKEN] == "test_token"
         assert result["data"][CONF_ACCOUNT_ID] == "test_acct"
 
-    def test_create_credential_entry_keeps_password_with_refresh(self):
+    def test_create_credential_entry_omits_password_with_refresh(self):
         from custom_components.pge_energy.const import CONF_REFRESH_CREDENTIAL
 
         flow = PGEConfigFlow()
@@ -250,13 +250,12 @@ class TestPGEConfigFlow:
         flow._account_id = "test_acct"
         flow._account_key = "ffffffff00000000"
         flow._email = "user@example.com"
-        flow._password = "secret"
         flow._refresh_credential = "durable-refresh"
         flow._auth_mode = AUTH_MODE_CREDENTIAL
 
         result = flow._create_entry()
         assert result["data"][CONF_REFRESH_CREDENTIAL] == "durable-refresh"
-        assert result["data"][CONF_PASSWORD] == "secret"
+        assert CONF_PASSWORD not in result["data"]
 
 
 class TestPGEOptionsFlow:
@@ -802,19 +801,17 @@ class TestPGEOptionsFlow:
         assert result["type"] == "form"
         assert result["step_id"] == "credentials"
         assert result["description_placeholders"]["account_id"] == "1071234567"
-        assert "saved and pre-filled" in result["description_placeholders"]["password_status"]
         flat_keys = {getattr(field, "schema", field) for field in result["data_schema"].schema}
         assert CONF_ACCOUNT_ID in flat_keys
         assert CONF_EMAIL in flat_keys
         assert CONF_PASSWORD in flat_keys
-        # Stored password is the form default so the UI can mask/reveal it.
         password_marker = next(
             field for field in result["data_schema"].schema if getattr(field, "schema", field) == CONF_PASSWORD
         )
-        assert password_marker.default() == "saved-secret"
+        assert password_marker.default is vol.UNDEFINED
 
     @pytest.mark.asyncio
-    async def test_options_credentials_persists_password_with_refresh(self):
+    async def test_options_credentials_omits_password_with_refresh(self):
         from custom_components.pge_energy.const import CONF_REFRESH_CREDENTIAL
         from custom_components.pge_energy.portal_auth import PortalAuthResult
 
@@ -854,5 +851,5 @@ class TestPGEOptionsFlow:
         assert result["type"] == "abort"
         assert result["reason"] == "credentials_updated"
         update_kwargs = flow.hass.config_entries.async_update_entry.call_args.kwargs
-        assert update_kwargs["data"][CONF_PASSWORD] == "secret"
+        assert CONF_PASSWORD not in update_kwargs["data"]
         assert update_kwargs["data"][CONF_REFRESH_CREDENTIAL] == "durable-refresh"

@@ -6,6 +6,8 @@
 - **Unsupported:** MFA, CAPTCHA, device attestation challenges — fail closed.
 - **Removed:** Manual bearer-token paste (alpha path). Legacy `auth_mode=manual_token` entries may still load until reauth upgrades them to credentials.
 
+The [registration option](docs/AUTH_DISCOVERY.md#opt-in-registration-for-ongoing-sync) is off by default. Device confirmation may cause PGE to remember the device automatically. The integration discards the device password and does not request remembered status. HA stores the device key, registration name and renewal tokens. A failed cleanup generates an HA notification when possible.
+
 ## Sensitive fields (never log / never commit)
 
 - Bearer / access tokens
@@ -20,8 +22,8 @@
 
 | Data                                 | Location         | Notes                                                                      |
 | ------------------------------------ | ---------------- | -------------------------------------------------------------------------- |
-| Email / password or refresh secret   | HA config entry  | HA’s storage trust boundary                                                |
-| Short-lived access token             | Memory preferred | Persist only when renewal requires it                                      |
+| Email, account and refresh token   | HA config entry  | HA’s storage trust boundary                                                |
+| Short-lived access token             | HA config entry  | Protect config files and backups                                           |
 | Immutable `account_key`              | HA config entry  | Not derived from renewable person IDs                                      |
 | Encrypted account / premise / SA ids | HA config entry  | Opaque portal identifiers for billing/programs; redact in diagnostics/logs |
 | Import/backfill state                | HA `Store`       | No secrets; includes billing ledger offset checkpoint                      |
@@ -49,7 +51,7 @@ When **Download bill PDFs** is enabled, statement PDFs are written under `www/pg
 ## Options / reauth
 
 - **Sync settings** live in `entry.options` (polling, history, backfill flags, `include_billing` — no passwords).
-- **Update credentials** writes email/password or refresh secret into `entry.data` only (plus best-effort encrypted billing ids); never changes account number, immutable `account_key`, or statistic IDs (account number shown read-only).
+- **Update credentials** writes email and tokens into `entry.data` only (plus best-effort encrypted billing ids); never changes account number, immutable `account_key`, or statistic IDs (account number shown read-only).
 - Reauth uses email/password only (no token paste). Config-entry unique id is account-scoped so the same PGE account cannot be added twice.
 - A failed renew/poll must not wipe already-downloaded usage or billing: sensors keep last-known values, recorder statistics stay, and credential reauth is requested without destroying history.
 - Cognito InitiateAuth throttle / password-attempt lockout is treated as a rate limit (shared per-email cooldown): soft-fail without treating it as bad credentials or opening reauth. See [`docs/AUTH_DISCOVERY.md`](docs/AUTH_DISCOVERY.md).

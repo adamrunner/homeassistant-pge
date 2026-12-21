@@ -17,7 +17,7 @@ Home Assistant custom integration for **Portland General Electric (PGE)** — im
 ### HACS (recommended)
 
 1. HACS → **⋯** → **Custom repositories**, add `https://github.com/spencerthayer/homeassistant-pge` with category **Integration**.
-2. Install **Portland General Electric Energy Usage** (version matches the latest GitHub Release, e.g. `0.12.21`).
+2. Install **Portland General Electric Energy Usage** (version matches the latest GitHub Release, e.g. `0.13.0`).
 3. Restart Home Assistant.
 
 ### Manual
@@ -29,7 +29,7 @@ Home Assistant custom integration for **Portland General Electric (PGE)** — im
 
 1. Settings → Devices & Services → **Add Integration** → _Portland General Electric Energy Usage_.
 2. Enter PGE **email**, **password**, and **account number** (one entry per account).
-3. The same login can own multiple entries with different account numbers; each login's password is stored in that entry.
+3. The same login can own multiple entries with different account numbers; each entry stores tokens and discards the password. See [device registration](docs/AUTH_DISCOVERY.md#opt-in-registration-for-ongoing-sync) before opting in. PGE may remember the device automatically.
 4. **MFA-enabled PGE accounts are not supported** — if PGE requires MFA or CAPTCHA, setup fails closed. A poll that later hits CAPTCHA keeps downloaded data and does not open a password prompt.
 
 Setup validates connectivity with an hourly request for yesterday, then the first sync backfills history.
@@ -77,7 +77,7 @@ _Usage — hourly kWh bars with a cost series, grid flow for solar accounts, plu
 ![Multi-account discovery — one login, multiple independent account entries](./assets/readme/multi-account.svg)
 
 - **Solar / net-metering** — signed HOURLY grid import/export split into `_consumption` / `_return` (and `_cost` / `_compensation`) for the Energy dashboard and panel.
-- **Unattended login** — PGE email/password (Cognito → Apigee), stored locally with automatic token renewal; rate limits soft-fail instead of locking your account.
+- **Unattended login** — Cognito refresh-token renewal without saving the password; rate limits soft-fail instead of locking your account.
 - **Resilient by default** — auth or sync failures keep your last-known sensors and recorder history; long backfills self-heal on stall; sync status always reaches a terminal state.
 
 ## How it works
@@ -91,22 +91,31 @@ PGE publishes usage **once overnight**, so a "stuck" latest interval near `01:00
 ```mermaid
 sequenceDiagram
     participant U as User / HA
-    participant C as Cognito<br/>(USER_PASSWORD_AUTH)
+    participant C as Cognito<br/>(USER_SRP_AUTH)
     participant A as Apigee<br/>(token exchange)
     participant G as GraphQL API<br/>(resolved PGE host)
 
-    U->>C: email + password
-    C-->>A: access token + encrypted IDs
+    U->>C: email + SRP public value
+    C-->>U: Password verifier challenge
+    U->>C: SRP proof
+    C-->>U: ID token and refresh token
+    U->>A: ID token
     A-->>U: Bearer token
+    U->>G: Discover accounts
+    opt Explicit device registration
+        U->>C: ConfirmDevice and test token renewal
+    end
 
     loop Every 4h (Pacific clock)
-        U->>A: ensure_valid_token()
+        U->>U: Check token expiry
         alt token expired
-            A->>C: REFRESH_TOKEN_AUTH
-            C-->>A: new token
+            U->>C: GetTokensFromRefreshToken
+            C-->>U: New ID token and optional rotated refresh token
+            U->>A: ID token
+            A-->>U: Bearer token
         end
-        A->>G: Bearer + headers
-        G-->>A: JSON response
+        U->>G: Bearer + headers
+        G-->>U: JSON response
         A-->>U: parsed intervals / billing
     end
 

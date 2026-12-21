@@ -164,6 +164,7 @@ class TestLoginOrRefresh:
     async def test_password_login_success(self):
         session = _mock_session_post(
             [
+                (200, _srp_challenge()),
                 (
                     200,
                     {
@@ -322,6 +323,10 @@ class TestLoginOrRefresh:
             )
         assert result.access_token == "apigee-bearer-2"
         assert result.refresh_credential == "prior-refresh"
+        request = session.post.call_args_list[0].kwargs
+        assert request["headers"]["X-Amz-Target"].endswith(".GetTokensFromRefreshToken")
+        assert set(request["json"]) == {"ClientId", "RefreshToken"}
+        assert request["json"]["RefreshToken"] == "prior-refresh"
 
     @pytest.mark.asyncio
     async def test_password_preferred_over_refresh(self):
@@ -335,6 +340,7 @@ class TestLoginOrRefresh:
                             "IdToken": "id.jwt.token",
                             "AccessToken": "access.jwt.token",
                             "RefreshToken": "refresh-from-password",
+                            "NewDeviceMetadata": {"DeviceKey": "example-key"},
                             "ExpiresIn": 3600,
                             "TokenType": "Bearer",
                         }
@@ -372,6 +378,8 @@ class TestLoginOrRefresh:
             )
         assert result.access_token == "apigee-from-password"
         assert result.refresh_credential == "refresh-from-password"
+        assert result.device_key == "example-key"
+        assert "example-key" not in repr(result)
 
     @pytest.mark.asyncio
     async def test_connection_error_retries_then_succeeds(self, caplog):
@@ -1006,3 +1014,91 @@ class TestTotalAccountsFromMeta:
 
     def test_none_when_garbage(self):
         assert _total_accounts_from_meta({"totalAccounts": "two"}) is None
+
+
+async def test_refresh_rejection_never_blames_password():
+    session = _mock_session_post([(400, {"__type": "NotAuthorizedException", "message": "sensitive detail"})])
+    with pytest.raises(PGEAuthenticationError, match="rejected the refresh token") as error:
+        await _cognito_initiate_auth(session, auth_flow="REFRESH_TOKEN_AUTH", auth_parameters={})
+    assert "sensitive detail" not in str(error.value)
+    assert session.post.call_count == 1
+
+
+async def test_rotation_survives_portal_failure():
+    from custom_components.pge_energy.auth import PGEAuthManager
+
+    auth = PGEAuthManager(
+        "access", "person", "123", email="test@example.org", refresh_credential="old", device_key="issued-key"
+    )
+    saved = []
+    auth.on_rotation = lambda: saved.append(auth.persistable_auth_data()["refresh_credential"])
+    session = _mock_session_post([(200, {"AuthenticationResult": {"IdToken": "id", "RefreshToken": "new"}})])
+    with (
+        patch("custom_components.pge_energy.portal_auth.aiohttp.ClientSession", return_value=session),
+        patch("custom_components.pge_energy.portal_auth._apigee_exchange_id_token", side_effect=PGEConnectionError),
+        pytest.raises(PGEConnectionError),
+    ):
+        await auth.force_renew()
+    assert saved == ["new"]
+    assert auth.refresh_credential == "new"
+    request = session.post.call_args.kwargs
+    assert request["json"]["DeviceKey"] == "issued-key"
+    assert request["allow_redirects"] is False
+    assert session.post.call_count == 1
+
+
+async def test_device_error_does_not_expose_provider_text():
+    session = _mock_session_post([(400, {"__type": "NotAuthorizedException", "message": "Invalid device private-key"})])
+    with (
+        patch("custom_components.pge_energy.portal_auth.aiohttp.ClientSession", return_value=session),
+        pytest.raises(PGEAuthenticationError, match="valid device") as error,
+    ):
+        await async_login_or_refresh(email="test@example.org", password=None, refresh_credential="refresh")
+    assert "private-key" not in str(error.value)
+    assert session.post.call_count == 1
+
+
+def _srp_challenge():
+    return {
+        "ChallengeName": "PASSWORD_VERIFIER",
+        "Session": "session-for-proof",
+        "ChallengeParameters": {
+            "USER_ID_FOR_SRP": "internal-user",
+            "SRP_B": "123456789abc",
+            "SALT": "abcdef",
+            "SECRET_BLOCK": "dGVzdA==",
+        },
+    }
+
+
+async def test_srp_sign_in_uses_local_proof_and_stops_on_mfa():
+    session = _mock_session_post([(200, _srp_challenge()), (200, {"ChallengeName": "SMS_MFA"})])
+    with (
+        patch("custom_components.pge_energy.portal_auth.aiohttp.ClientSession", return_value=session),
+        patch("boto3.client", side_effect=AssertionError("unexpected SDK network client")),
+        pytest.raises(PGEMfaUnsupportedError),
+    ):
+        await async_login_or_refresh(email="test@example.org", password="test-passphrase", refresh_credential=None)
+    start, finish = session.post.call_args_list
+    initial = start.kwargs["json"]
+    assert initial["AuthFlow"] == "USER_SRP_AUTH"
+    assert set(initial["AuthParameters"]) == {"USERNAME", "SRP_A"}
+    assert finish.kwargs["headers"]["X-Amz-Target"].endswith(".RespondToAuthChallenge")
+    assert finish.kwargs["allow_redirects"] is False
+    proof = finish.kwargs["json"]
+    assert proof["Session"] == "session-for-proof"
+    assert proof["ChallengeResponses"]["USERNAME"] == "internal-user"
+    assert proof["ChallengeResponses"]["PASSWORD_CLAIM_SIGNATURE"]
+    assert "test-passphrase" not in str(session.post.call_args_list)
+
+
+async def test_bad_srp_challenge_stops_before_proof():
+    challenge = _srp_challenge()
+    challenge["ChallengeParameters"]["SRP_B"] = "0"
+    session = _mock_session_post([(200, challenge)])
+    with (
+        patch("custom_components.pge_energy.portal_auth.aiohttp.ClientSession", return_value=session),
+        pytest.raises(PGEAuthenticationError, match="Invalid Cognito SRP challenge"),
+    ):
+        await async_login_or_refresh(email="test@example.org", password="test-passphrase", refresh_credential=None)
+    assert session.post.call_count == 1

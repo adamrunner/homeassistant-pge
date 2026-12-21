@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
 import aiohttp
+from pycognito.aws_srp import AWSSRP
 
 from .api_host import (
     MAX_AUTH_ATTEMPTS,
@@ -44,7 +46,7 @@ COGNITO_REGION = "us-west-2"
 COGNITO_CLIENT_ID = "4q9nbgmi0gcks5t7d6fkhubfnm"
 COGNITO_USER_POOL_ID = "us-west-2_rnEzd20tN"
 COGNITO_URL = f"https://cognito-idp.{COGNITO_REGION}.amazonaws.com/"
-COGNITO_AUTH_FLOW = "USER_PASSWORD_AUTH"
+COGNITO_AUTH_FLOW = "USER_SRP_AUTH"
 COGNITO_REFRESH_FLOW = "REFRESH_TOKEN_AUTH"
 
 # Cap password InitiateAuth calls to avoid account lockout on credential rejects.
@@ -99,11 +101,15 @@ query getAccountDetailList($params: AccountDetailListParams!) {
 
 @dataclass(frozen=True, slots=True)
 class PortalAuthResult:
-    access_token: str
+    access_token: str = field(repr=False)
     encrypted_person_id: str | None
     account_ids: list[str]
     expires_at: datetime | None
-    refresh_credential: str | None
+    refresh_credential: str | None = field(repr=False)
+    device_key: str | None = field(default=None, repr=False)
+    # Only the interactive flow needs these. Never copy them to entry.data.
+    cognito_access: str | None = field(default=None, repr=False)
+    device_group: str | None = field(default=None, repr=False)
 
 
 def classify_challenge(payload: dict[str, Any]) -> None:
@@ -151,7 +157,7 @@ def _parse_expires_at(raw: Any) -> datetime | None:
         return None
 
 
-def _classify_cognito_error(payload: dict[str, Any]) -> None:
+def _classify_cognito_error(payload: dict[str, Any], *, auth_flow: str = COGNITO_AUTH_FLOW) -> None:
     """Map observed Cognito error/challenge payloads to typed exceptions."""
     classify_challenge(payload)
 
@@ -161,6 +167,8 @@ def _classify_cognito_error(payload: dict[str, Any]) -> None:
 
     if "captcha" in combined or "recaptcha" in combined:
         raise PGECaptchaUnsupportedError("PGE login requires CAPTCHA/device challenge; unsupported")
+    if "user_srp_auth" in combined and "not enabled" in combined:
+        raise PGEAuthenticationError("PGE has not enabled SRP sign-in for this app client")
     if "passwordresetrequired" in combined:
         raise PGEAuthenticationError("PGE password reset required")
     if "userlambda" in combined and "lock" in combined:
@@ -176,8 +184,20 @@ def _classify_cognito_error(payload: dict[str, Any]) -> None:
             "PGE identity provider rate-limited the login",
             retry_after=COGNITO_RATE_LIMIT_DEFAULT_SECONDS,
         )
-    if "notauthorized" in combined or "usernotfound" in combined:
-        raise PGEAuthenticationError("PGE login rejected (incorrect username or password)")
+    # Never echo provider messages, which may include identifiers.
+    if auth_flow == COGNITO_REFRESH_FLOW:
+        if "device" in combined:
+            raise PGEAuthenticationError("Cognito requires a valid device for renewal")
+        if "refreshtokenreuse" in combined:
+            raise PGEAuthenticationError("Cognito rejected a previously rotated token")
+        if "notauthorized" in combined or "usernotfound" in combined:
+            raise PGEAuthenticationError("Cognito rejected the refresh token")
+        if "invalidparameter" in combined:
+            raise PGEAuthenticationError("Cognito rejected the refresh request parameters")
+    elif "incorrect username or password" in combined or "usernotfound" in combined:
+        raise PGEAuthenticationError("Cognito rejected the email/password sign-in")
+    elif "notauthorized" in combined:
+        raise PGEAuthenticationError("Cognito denied sign-in (NotAuthorizedException, reason unspecified)")
 
 
 async def _post_json(
@@ -191,7 +211,7 @@ async def _post_json(
         request_kwargs: dict[str, Any] = {"headers": headers}
         if body is not None:
             request_kwargs["json"] = body
-        async with session.post(url, **request_kwargs) as resp:
+        async with session.post(url, allow_redirects=False, **request_kwargs) as resp:
             if resp.status == 401:
                 # Return the body so Cognito can still map MFA, CAPTCHA, and lockout.
                 # Token exchange decides whether this 401 is auth or a guessed-host miss.
@@ -221,6 +241,7 @@ async def _cognito_initiate_auth(
     *,
     auth_flow: str,
     auth_parameters: dict[str, str],
+    srp: AWSSRP | None = None,
 ) -> dict[str, Any]:
     status, payload = await _post_json(
         session,
@@ -233,10 +254,38 @@ async def _cognito_initiate_auth(
         },
     )
     classify_challenge(payload)
-    if "AuthenticationResult" in payload:
+    if status == 200 and payload.get("ChallengeName") == "PASSWORD_VERIFIER" and srp is not None:
+        params = payload.get("ChallengeParameters")
+        if not isinstance(params, dict):
+            raise PGEAuthenticationError("Missing Cognito SRP challenge parameters")
+        try:
+            # Cognito may resolve an email alias to a different internal username.
+            username = params["USER_ID_FOR_SRP"]
+            server_public = int(params["SRP_B"], 16)
+            if not username or not 0 < server_public < srp.big_n:
+                raise ValueError
+            proof = await asyncio.to_thread(srp.process_challenge, params, {"USERNAME": username})
+            proof["USERNAME"] = username
+        except (KeyError, ValueError, TypeError, OverflowError, AttributeError):
+            raise PGEAuthenticationError("Invalid Cognito SRP challenge") from None
+        response = {
+            "ChallengeName": "PASSWORD_VERIFIER",
+            "ClientId": COGNITO_CLIENT_ID,
+            "ChallengeResponses": proof,
+        }
+        if payload.get("Session"):
+            response["Session"] = payload["Session"]
+        status, payload = await _post_json(
+            session,
+            COGNITO_URL,
+            headers=_cognito_headers("AWSCognitoIdentityProviderService.RespondToAuthChallenge"),
+            body=response,
+        )
+        classify_challenge(payload)
+    if status == 200 and isinstance(payload.get("AuthenticationResult"), dict):
         return payload["AuthenticationResult"]
     if status >= 400 or "__type" in payload or "ChallengeName" in payload:
-        _classify_cognito_error(payload)
+        _classify_cognito_error(payload, auth_flow=auth_flow)
         challenge = payload.get("ChallengeName")
         if challenge == "NEW_PASSWORD_REQUIRED":
             raise PGEAuthenticationError("PGE login requires a new password (unsupported)")
@@ -491,6 +540,19 @@ async def _discover_accounts(
     return person_id, merged
 
 
+async def _srp_sign_in(session: aiohttp.ClientSession, email: str, password: str) -> dict[str, Any]:
+    """Make one SRP sign-in attempt without registering a device."""
+    # Use pycognito only for local SRP math. Supplying an inert client
+    # prevents boto3 credential discovery. All HTTP stays in _post_json.
+    srp = await asyncio.to_thread(AWSSRP, email, password, COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, client=object())
+    return await _cognito_initiate_auth(
+        session,
+        auth_flow=COGNITO_AUTH_FLOW,
+        auth_parameters=srp.get_auth_params(),
+        srp=srp,
+    )
+
+
 async def _login_with_password(
     session: aiohttp.ClientSession,
     *,
@@ -502,14 +564,7 @@ async def _login_with_password(
     last_connection_error: Exception | None = None
     for attempt in range(1, _MAX_CONNECTION_RETRIES + 1):
         try:
-            auth_result = await _cognito_initiate_auth(
-                session,
-                auth_flow=COGNITO_AUTH_FLOW,
-                auth_parameters={
-                    "USERNAME": email,
-                    "PASSWORD": password,
-                },
-            )
+            auth_result = await _srp_sign_in(session, email, password)
             break
         except (PGEMfaUnsupportedError, PGECaptchaUnsupportedError, PGERateLimitError):
             # Stop immediately — never retry challenges or Cognito throttle/lockout.
@@ -541,6 +596,8 @@ async def _login_with_password(
 
     id_token = auth_result.get("IdToken")
     refresh_token = auth_result.get("RefreshToken")
+    metadata = auth_result.get("NewDeviceMetadata")
+    device_key = metadata.get("DeviceKey") if isinstance(metadata, dict) else None
     if not isinstance(id_token, str) or not id_token:
         raise PGEAuthenticationError("PGE Cognito response missing IdToken")
 
@@ -553,25 +610,53 @@ async def _login_with_password(
         account_ids=account_ids,
         expires_at=expires_at,
         refresh_credential=refresh_token if isinstance(refresh_token, str) else None,
+        device_key=device_key if isinstance(device_key, str) and device_key else None,
+        cognito_access=auth_result.get("AccessToken"),
+        device_group=metadata.get("DeviceGroupKey") if isinstance(metadata, dict) else None,
     )
+
+
+async def _cognito_refresh(
+    session: aiohttp.ClientSession, refresh_credential: str, device_key: str | None
+) -> dict[str, Any]:
+    # AWS supports this operation with and without refresh token rotation.
+    # Send only the key issued for this sign-in, never register a trusted device.
+    body = {"ClientId": COGNITO_CLIENT_ID, "RefreshToken": refresh_credential}
+    if device_key:
+        body["DeviceKey"] = device_key
+    status, payload = await _post_json(
+        session,
+        COGNITO_URL,
+        headers=_cognito_headers("AWSCognitoIdentityProviderService.GetTokensFromRefreshToken"),
+        body=body,
+    )
+    classify_challenge(payload)
+    auth_result = payload.get("AuthenticationResult")
+    if status != 200 or not isinstance(auth_result, dict):
+        _classify_cognito_error(payload, auth_flow=COGNITO_REFRESH_FLOW)
+        raise PGEAuthenticationError(f"Cognito token refresh failed (HTTP {status})")
+    id_token = auth_result.get("IdToken")
+    if not isinstance(id_token, str) or not id_token:
+        raise PGEAuthenticationError("PGE Cognito refresh missing IdToken")
+    return auth_result
 
 
 async def _refresh_with_cognito_token(
     session: aiohttp.ClientSession,
     *,
     refresh_credential: str,
+    device_key: str | None = None,
+    on_rotation: Callable[[str], None] | None = None,
     host_resolver: ApiHostResolver | None = None,
 ) -> PortalAuthResult:
-    auth_result = await _cognito_initiate_auth(
-        session,
-        auth_flow=COGNITO_REFRESH_FLOW,
-        auth_parameters={"REFRESH_TOKEN": refresh_credential},
-    )
-    id_token = auth_result.get("IdToken")
-    if not isinstance(id_token, str) or not id_token:
-        raise PGEAuthenticationError("PGE Cognito refresh missing IdToken")
-    # RefreshToken is often omitted on REFRESH_TOKEN_AUTH; keep the prior credential.
+    auth_result = await _cognito_refresh(session, refresh_credential, device_key)
+    id_token = auth_result["IdToken"]
     new_refresh = auth_result.get("RefreshToken")
+    if not isinstance(new_refresh, str) or not new_refresh:
+        new_refresh = refresh_credential
+    elif new_refresh != refresh_credential and on_rotation:
+        # The old token may already be invalid if the next PGE call fails.
+        on_rotation(new_refresh)
     resolver = host_resolver or get_resolver()
     access_token, expires_at = await _apigee_exchange_id_token(session, id_token, resolver)
     person_id, account_ids = await _discover_accounts(session, access_token, resolver.sticky)
@@ -580,7 +665,8 @@ async def _refresh_with_cognito_token(
         encrypted_person_id=person_id,
         account_ids=account_ids,
         expires_at=expires_at,
-        refresh_credential=new_refresh if isinstance(new_refresh, str) else refresh_credential,
+        refresh_credential=new_refresh,
+        device_key=device_key,
     )
 
 
@@ -589,14 +675,14 @@ async def async_login_or_refresh(
     email: str,
     password: str | None,
     refresh_credential: str | None,
+    device_key: str | None = None,
+    on_rotation: Callable[[str], None] | None = None,
     host_resolver: ApiHostResolver | None = None,
 ) -> PortalAuthResult:
     """Obtain a fresh Apigee bearer token.
 
-    PGE bearer tokens are short-lived. Prefer email/password login whenever a
-    password is available (typical path for each sync). Fall back to Cognito
-    refresh only when password is missing or password login fails with a
-    recoverable auth error. MFA/CAPTCHA fail closed.
+    Setup supplies a password once. Background sync only supplies a refresh
+    credential. MFA and CAPTCHA fail closed.
     """
     if not email:
         raise PGEAuthenticationError("Email is required for PGE credential auth")
@@ -623,6 +709,8 @@ async def async_login_or_refresh(
             return await _refresh_with_cognito_token(
                 session,
                 refresh_credential=refresh_credential,
+                device_key=device_key,
+                on_rotation=on_rotation,
                 host_resolver=host_resolver,
             )
 
