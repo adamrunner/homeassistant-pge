@@ -289,4 +289,6 @@ class TestPollingIntervalUnit:
 
 
 def test_pge_display_name():
-    assert pge_display_name("1071234567") == "PGE 1071234567"
+    assert pge_display_name("1071234567") == "PGE …4567"
+    assert pge_display_name("1234") == "PGE"
+    assert pge_display_name("") == "PGE"

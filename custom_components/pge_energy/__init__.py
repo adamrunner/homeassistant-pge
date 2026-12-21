@@ -383,7 +383,7 @@ async def async_notify_sync_started(
     persistent_notification.async_create(
         hass,
         f"A {kind} job is running. {link}",
-        title=f"PGE {account_id} sync started",
+        title=f"{pge_display_name(account_id)} sync started",
         notification_id=f"{DOMAIN}_sync_{account_key}",
     )
     return path

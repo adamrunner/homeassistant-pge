@@ -68,3 +68,7 @@ This integration uses Portland General Electric’s customer portal API, which i
 ## Reporting
 
 Use GitHub private vulnerability reporting.
+
+## Account labels
+
+Generated labels show only the last four digits of longer account numbers. Short account numbers are hidden entirely. Existing entity IDs, customized names and recorder history may still contain old labels.

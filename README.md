@@ -17,7 +17,7 @@ Home Assistant custom integration for **Portland General Electric (PGE)** — im
 ### HACS (recommended)
 
 1. HACS → **⋯** → **Custom repositories**, add `https://github.com/spencerthayer/homeassistant-pge` with category **Integration**.
-2. Install **Portland General Electric Energy Usage** (version matches the latest GitHub Release, e.g. `0.12.21`).
+2. Install **Portland General Electric Energy Usage** (version matches the latest GitHub Release, e.g. `0.12.22`).
 3. Restart Home Assistant.
 
 ### Manual
@@ -306,11 +306,11 @@ flowchart TD
 The Energy dashboard needs the external statistic. The lifetime sensors are a second series.
 
 1. Settings → Dashboards → Energy → **Add consumption**.
-2. Pick **`PGE <account> grid consumption`**.
+2. Pick **`PGE …1234 grid consumption`**.
    - The statistic id is `pge_energy:<account_key>_consumption`. Copy it from the `external_statistic_id` attribute on `sensor.pge_<account_number>_energy` (More info).
    - The middle segment is an opaque `account_key` hash. The account number is in the label, so search for that number ([#10](https://github.com/spencerthayer/homeassistant-pge/issues/10)).
 3. Leave **Lifetime import** (`sensor.pge_<account_number>_energy`) out of Grid consumption. That sensor is the lifetime total. Backfill and repairs write the external series.
-4. Solar / net-metered accounts: add **`PGE <account> return to grid`** (`pge_energy:<account_key>_return`) for **Return to grid**. Add **`PGE <account> energy cost`** and **`PGE <account> export compensation`** when those slots are wanted.
+4. Solar / net-metered accounts: add **`PGE …1234 return to grid`** (`pge_energy:<account_key>_return`) for **Return to grid**. Add **`PGE …1234 energy cost`** and **`PGE …1234 export compensation`** when those slots are wanted.
 
 Do **not** use for Grid consumption:
 
@@ -318,7 +318,7 @@ Do **not** use for Grid consumption:
 - `sensor.pge_*_hourly_energy` — latest closed hour tip only
 - `sensor.pge_*_current_day_energy` — Pacific day total that resets
 
-If the dashboard shows a huge negative kWh spike, the grid source is on the lifetime sensor. Switch it to **`PGE <account> grid consumption`**, and to **`PGE <account> return to grid`** when the account generates. Clear any stale orphaned `pge_energy:*` ids under Developer Tools → Statistics.
+If the dashboard shows a huge negative kWh spike, the grid source is on the lifetime sensor. Switch it to **`PGE …1234 grid consumption`**, and to **`PGE …1234 return to grid`** when the account generates. Clear any stale orphaned `pge_energy:*` ids under Developer Tools → Statistics.
 
 ### PGE panel `/pge`
 
@@ -654,7 +654,7 @@ Stacked bill anatomy has a dollars or percent toggle. Percent mode is the former
 
 ### Billing & programs
 
-When **Import billing & programs** is on (default), the same device (`PGE <accountnum>`) gains balance, amount due, due date, last payment, current bill amount/kWh/period, previous balance/current charges, bill-period average temperature, YTD program savings, lifetime payments/billed, estimated current charges and next-bill (low/high) from PGE's own open-cycle projection, billing-cycle day/length, and binary sensors for Auto Pay, Paperless, Peak Time Rebates, Green Future, Time of Day, Smart Thermostat, and Habitat Support.
+When **Import billing & programs** is on (default), the same device (`PGE …1234`) gains balance, amount due, due date, last payment, current bill amount/kWh/period, previous balance/current charges, bill-period average temperature, YTD program savings, lifetime payments/billed, estimated current charges and next-bill (low/high) from PGE's own open-cycle projection, billing-cycle day/length, and binary sensors for Auto Pay, Paperless, Peak Time Rebates, Green Future, Time of Day, Smart Thermostat, and Habitat Support.
 
 The estimate sensors are PGE's projection (`getEnergyTrackerData`) and will not tie out against sums of imported hourly intervals; they stay unavailable until PGE reports `detailsAvailable`.
 
@@ -703,7 +703,7 @@ Every usage series is available in **both** forms:
 | Use case                                    | Pick                                                              |
 | ------------------------------------------- | ----------------------------------------------------------------- |
 | Entity picker, History, most Lovelace cards | `sensor.pge_<account_number>_energy` (**Lifetime import**) / `_return` (**Lifetime export**) / `_cost` (**Lifetime cost**) / `_compensation` (**Lifetime compensation**) / `_outdoor_temperature` |
-| Energy dashboard / statistics graphs        | **`PGE <account> grid consumption`** / **return to grid** / **energy cost** / **export compensation** (`pge_energy:<account_key>_consumption` / `_return` / `_cost` / `_compensation` / `_temperature`; see `external_statistic_id` on the lifetime import sensor) |
+| Energy dashboard / statistics graphs        | **`PGE …1234 grid consumption`** / **return to grid** / **energy cost** / **export compensation** (`pge_energy:<account_key>_consumption` / `_return` / `_cost` / `_compensation` / `_temperature`; see `external_statistic_id` on the lifetime import sensor) |
 
 | Sensor                                     | Description                                               |
 | ------------------------------------------ | --------------------------------------------------------- |
