@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from homeassistant.components.binary_sensor import BinarySensorEntity
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_time_interval
 
 from .const import (
     BINARY_UNIQUE_AUTOPAY,
@@ -28,8 +30,8 @@ from .const import (
     ENTITY_UNIQUE_PTR_EVENT_DETECTED,
 )
 from .coordinator import PGECoordinator
-from .entity import PGEBaseEntity
-from .options import get_entry_option
+from .entity import PGEBaseEntity, PGEHealthEntity
+from .options import get_entry_option, polling_interval_to_minutes, resolve_polling_value_unit
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +45,8 @@ async def async_setup_entry(
     account_key = coordinator.account_key
     entities: list[BinarySensorEntity] = [
         PGEPtrEventActiveBinarySensor(coordinator, account_key),
+        PGEAuthenticationRequired(coordinator, account_key),
+        PGEDataStale(coordinator, account_key),
     ]
     if bool(get_entry_option(entry, CONF_INCLUDE_BILLING, DEFAULT_INCLUDE_BILLING)):
         entities.extend(
@@ -60,6 +64,57 @@ async def async_setup_entry(
             ]
         )
     async_add_entities(entities)
+
+
+class PGEAuthenticationRequired(PGEHealthEntity, BinarySensorEntity):
+    _attr_name = "Authentication required"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: PGECoordinator, account_key: str) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{account_key}_authentication_required"
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.import_store.consecutive_auth_failures > 0
+
+
+class PGEDataStale(PGEHealthEntity, BinarySensorEntity):
+    """Measure missed usage polls independently of PGE publication lag."""
+
+    _attr_name = "Data stale"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: PGECoordinator, account_key: str) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{account_key}_data_stale"
+        value, unit = resolve_polling_value_unit(coordinator.entry)
+        minutes = polling_interval_to_minutes(value, unit or "minutes")
+        self._threshold = timedelta(minutes=max(60, 2 * minutes))
+
+    def _stale_at(self, now: datetime) -> bool:
+        last = self.coordinator.freshness.last_successful_update or self.coordinator.entry.created_at
+        return now - last >= self._threshold
+
+    @property
+    def is_on(self) -> bool:
+        return self._stale_at(datetime.now(UTC))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, int]:
+        return {"threshold_minutes": int(self._threshold.total_seconds() // 60)}
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        # A stalled coordinator cannot wake its own listeners.
+        self.async_on_remove(async_track_time_interval(self.hass, self._tick, timedelta(minutes=1)))
+
+    @callback
+    def _tick(self, now: datetime) -> None:
+        if self._stale_at(now) != self.hass.states.is_state(self.entity_id, "on"):
+            self.async_write_ha_state()
 
 
 class _PGEBinarySensor(PGEBaseEntity, BinarySensorEntity):

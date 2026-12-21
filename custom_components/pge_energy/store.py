@@ -162,6 +162,7 @@ class ImportStoreData:
     tracker_estimates: dict[str, Any] | None = None
     tip_intervals: list[dict[str, Any]] = field(default_factory=list)
     last_successful_update: str | None = None
+    consecutive_auth_failures: int = 0
     newest_interval: str | None = None
     # Sticky API host and cooldown clocks. No tokens. Missing on older stores.
     api_host: dict[str, Any] | None = None
@@ -225,6 +226,7 @@ class ImportStoreData:
             tracker_estimates=_load_dict_snapshot(data, "tracker_estimates"),
             tip_intervals=list(tip_raw) if isinstance(tip_raw, list) else [],
             last_successful_update=data.get("last_successful_update"),
+            consecutive_auth_failures=max(0, int(data.get("consecutive_auth_failures") or 0)),
             newest_interval=data.get("newest_interval"),
             api_host=_load_dict_snapshot(data, "api_host"),
             ptr_scheduled_event=_load_dict_snapshot(data, "ptr_scheduled_event"),

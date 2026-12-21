@@ -166,3 +166,7 @@ Mean billing series (account balance / amount due / last payment / bill period a
 - [`DATA_CONTRACT.md`](DATA_CONTRACT.md) — GraphQL shapes and retention
 - [`../SECURITY.md`](../SECURITY.md) — Credential storage and redaction
 - Auth: Cognito + Apigee hybrid email/password in `portal_auth.py` (MFA/CAPTCHA fail closed)
+
+### Sync health diagnostics
+
+The import Store persists the per-entry consecutive_auth_failures count separately from the in-memory reauthentication flow debounce. Poll-start and mid-request credential rejections share the terminal poll handler. Data stale checks last_successful_update every minute even if the coordinator hangs, using the full configured cadence instead of the delay to the next clock boundary. The entity removes its timer on unload.

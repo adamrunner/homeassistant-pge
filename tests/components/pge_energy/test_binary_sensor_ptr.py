@@ -7,6 +7,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from custom_components.pge_energy.binary_sensor import (
+    PGEAuthenticationRequired,
+    PGEDataStale,
     PGEPtrEventActiveBinarySensor,
     PGEPtrEventDetectedBinarySensor,
     async_setup_entry,
@@ -32,13 +34,17 @@ def _hass(entry: MagicMock) -> MagicMock:
 
 
 @pytest.mark.asyncio
-async def test_billing_disabled_registers_only_the_manual_active_sensor():
+async def test_billing_disabled_registers_manual_active_and_health_sensors():
     entry = _entry(include_billing=False)
     added: list = []
 
     await async_setup_entry(_hass(entry), entry, added.extend)
 
-    assert len(added) == 1
+    assert {type(entity) for entity in added} == {
+        PGEPtrEventActiveBinarySensor,
+        PGEAuthenticationRequired,
+        PGEDataStale,
+    }
     assert isinstance(added[0], PGEPtrEventActiveBinarySensor)
 
 

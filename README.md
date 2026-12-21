@@ -17,7 +17,7 @@ Home Assistant custom integration for **Portland General Electric (PGE)** — im
 ### HACS (recommended)
 
 1. HACS → **⋯** → **Custom repositories**, add `https://github.com/spencerthayer/homeassistant-pge` with category **Integration**.
-2. Install **Portland General Electric Energy Usage** (version matches the latest GitHub Release, e.g. `0.12.21`).
+2. Install **Portland General Electric Energy Usage** (version matches the latest GitHub Release, e.g. `0.13.0`).
 3. Restart Home Assistant.
 
 ### Manual
@@ -663,6 +663,14 @@ The estimate sensors are PGE's projection (`getEnergyTrackerData`) and will not 
 Enable **Download bill PDFs** in Configure → Sync settings (requires billing import; default **off**). After each billing sync the integration downloads eligible statement PDFs to `www/pge_energy/<account>/bills/`, parses them locally with `pypdf`, reconciles amount/kWh/period against GraphQL (**fail-closed** on mismatch), and imports 18 statement-dated `_bill_pdf_*` statistics. GraphQL billing sensors remain canonical; the PDF line-item sensors are disabled by default to reduce clutter.
 
 > PDFs under `www/…` are reachable at `/local/…` **without** HA login if your instance is exposed — see [`SECURITY.md`](SECURITY.md).
+
+### Sync health
+
+Each account exposes three diagnostic entities even with billing disabled.
+
+- **Authentication required** turns on when a usage poll requests a new sign-in. Use its transition to on for a notification linking to `/config/integrations/integration/pge_energy`.
+- **Consecutive authentication failures** counts rejected polls once each, including failed renewal during a usage request. A successful authenticated usage result clears both signals. Timeouts, rate limits and CAPTCHA do not increment or clear the count.
+- **Data stale** turns on after two configured polling intervals without a clean usage update, with a one-hour minimum. The default is eight hours. The clock starts at entry creation until the first success. It tracks synchronization independently of when PGE publishes readings.
 
 ### Services
 

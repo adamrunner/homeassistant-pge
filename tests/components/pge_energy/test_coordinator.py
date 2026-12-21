@@ -221,6 +221,7 @@ async def test_partial_correction_merges_tip_intervals():
 
 
 @pytest.mark.asyncio
+@patch("custom_components.pge_energy.coordinator.async_save_import_state", new=AsyncMock())
 async def test_auth_fail_keeps_retained_data_and_requests_reauth():
     coord = _make_coordinator(auth_mode="credential")
     yesterday = today_local() - timedelta(days=1)
@@ -229,27 +230,28 @@ async def test_auth_fail_keeps_retained_data_and_requests_reauth():
     coord._lifetime_energy_kwh = 123.0
     coord.data = {"intervals": list(prior), "failed_days": []}
     coord.auth_manager.ensure_valid_token = AsyncMock(side_effect=PGEAuthenticationError("bad pw"))
-    coord.hass.async_create_task = MagicMock()
-    coord.hass.config_entries.flow.async_init = AsyncMock()
+    tasks = _bind_reauth(coord)
 
     data = await coord._async_update_data()
     assert data["stale"] is True
     assert coord.recent_intervals == prior
     assert coord.lifetime_energy_kwh == 123.0
     assert coord._reauth_requested is True
+    await _drain(tasks)
     coord.hass.async_create_task.assert_called_once()
 
 
 @pytest.mark.asyncio
+@patch("custom_components.pge_energy.coordinator.async_save_import_state", new=AsyncMock())
 async def test_auth_fail_without_retained_state_raises():
     from homeassistant.exceptions import ConfigEntryAuthFailed
 
     empty = _make_coordinator(auth_mode="credential")
     empty.auth_manager.ensure_valid_token = AsyncMock(side_effect=PGEAuthenticationError("bad pw"))
-    empty.hass.async_create_task = MagicMock()
-    empty.hass.config_entries.flow.async_init = AsyncMock()
+    tasks = _bind_reauth(empty)
     with pytest.raises(ConfigEntryAuthFailed):
         await empty._async_update_data()
+    await _drain(tasks)
 
 
 @pytest.mark.asyncio
@@ -998,6 +1000,7 @@ async def _drain(tasks: list[asyncio.Task]) -> None:
     ],
     ids=["password-reset", "incorrect-credentials", "cognito-http", "apigee-401", "legacy-expired-token"],
 )
+@patch("custom_components.pge_energy.coordinator.async_save_import_state", new=AsyncMock())
 async def test_poll_auth_error_reports_reason_and_type(cause, usage_error, renew_error, caplog):
     """Initial login and failed renewals must keep the safe cause and class."""
     coord = _make_coordinator(auth_mode="credential")
@@ -1064,6 +1067,7 @@ def _poisoned_graphql_auth_body() -> dict:
 
 
 @pytest.mark.asyncio
+@patch("custom_components.pge_energy.coordinator.async_save_import_state", new=AsyncMock())
 async def test_poll_graphql_auth_error_does_not_expose_server_secrets(caplog):
     """Usage GraphQL auth text is classified, then the poll log stays free of secrets."""
     from custom_components.pge_energy.api import _parse_usage_response
@@ -1249,7 +1253,8 @@ async def test_captcha_with_retained_usage_keeps_yesterday_sensor():
 
 
 @pytest.mark.asyncio
-async def test_auth_reauth_debounce_resets_after_success():
+@patch("custom_components.pge_energy.coordinator.async_save_import_state", new_callable=AsyncMock)
+async def test_auth_reauth_debounce_resets_after_success(save):
     """One flow for repeated failures, reset only by a real token, then one more flow."""
     coord = _make_coordinator(auth_mode="credential")
     _retain_usage(coord)
@@ -1263,6 +1268,8 @@ async def test_auth_reauth_debounce_resets_after_success():
     await _drain(tasks)
     assert len(tasks) == 1
     assert coord._reauth_requested is True
+    assert coord.import_store.consecutive_auth_failures == 2
+    assert save.await_count == 2
 
     coord._reauth_requested = True
     coord.auth_manager.ensure_valid_token = AsyncMock(side_effect=PGECaptchaUnsupportedError(_CAPTCHA_REASON))
@@ -1271,6 +1278,7 @@ async def test_auth_reauth_debounce_resets_after_success():
     await _drain(tasks)
     assert len(tasks) == 1
     assert coord._reauth_requested is True
+    assert coord.import_store.consecutive_auth_failures == 2
 
     coord.auth_manager.ensure_valid_token = AsyncMock(return_value="tok")
 
@@ -1298,6 +1306,7 @@ async def test_auth_reauth_debounce_resets_after_success():
         await coord._async_update_data()
     await _drain(tasks)
     assert coord._reauth_requested is False
+    assert coord.import_store.consecutive_auth_failures == 0
     assert len(tasks) == 1
     assert coord.auth_manager.ensure_valid_token.await_args_list[0].kwargs.get("force") is True
 
@@ -1306,6 +1315,7 @@ async def test_auth_reauth_debounce_resets_after_success():
     await coord._async_update_data()
     await _drain(tasks)
     assert len(tasks) == 2
+    assert coord.import_store.consecutive_auth_failures == 1
     assert coord._reauth_requested is True
     assert coord.hass.config_entries.flow.async_init.await_count == 2
 
@@ -1385,7 +1395,11 @@ async def test_auth_failure_preserves_retained_snapshots():
     assert "PGE password reset required" in (coord.sync_progress.error or "")
     record_import.assert_not_awaited()
     record_clear.assert_not_awaited()
-    record_save.assert_not_awaited()
+    assert coord.import_store.consecutive_auth_failures == 2
+    assert record_save.await_count == 2
+    for call in record_save.await_args_list:
+        assert call.args[2] is coord.import_store
+        assert call.kwargs == {"critical": False}
 
 
 @pytest.mark.asyncio
@@ -1405,6 +1419,7 @@ async def test_mfa_poll_still_raises_config_entry_auth_failed():
 
 
 @pytest.mark.asyncio
+@patch("custom_components.pge_energy.coordinator.async_save_import_state", new=AsyncMock())
 async def test_backfill_poll_does_not_force_credential_login():
     coord = _make_coordinator(auth_mode="credential")
     _retain_usage(coord)
