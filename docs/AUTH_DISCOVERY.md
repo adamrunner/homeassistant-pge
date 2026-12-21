@@ -74,7 +74,7 @@ This uses USER_SRP_AUTH for initial sign-in, computes the password proof locally
 
 ## Opt-in registration for ongoing sync
 
-The setup, reauthentication and credential update forms include an unchecked **Register Home Assistant with PGE for ongoing renewal** option. PGE may automatically remember a confirmed device for MFA. Only enable it if you accept that possibility. The integration never explicitly requests remembered status. If PGE issues a device key and registration is unchecked, setup stops without confirming it.
+The setup, reauthentication and credential update forms include an unchecked **Register Home Assistant for automatic sign-in** option. PGE may treat a confirmed device as trusted. Home Assistant cannot complete an MFA challenge. Only enable it if you accept that possibility. The integration never explicitly requests remembered status. If PGE issues a device key and registration is unchecked, setup stops without confirming it.
 
 After account discovery, the integration confirms a fresh device named Home Assistant PGE with a random suffix. It discards the random device password, requests a fresh token, checks the account again and requests hourly usage with the renewed session. The config entry retains the registration name and device key for cleanup and renewal. The Cognito access token and device group used for confirmation are transient. Normal restarts and background polls do not confirm devices.
 

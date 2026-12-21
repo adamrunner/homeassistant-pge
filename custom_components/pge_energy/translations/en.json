@@ -3,38 +3,38 @@
     "step": {
       "user": {
         "title": "Connect to Portland General Electric",
-        "description": "Sign in with the PGE account email and password. MFA-enabled accounts are not supported."
+        "description": "Sign in with the PGE account email and password. Home Assistant cannot complete a multi-factor authentication (MFA) challenge."
       },
       "credential": {
         "title": "PGE email and password",
-        "description": "Enter the PGE login and the account number for this entry. The same email/password can be used for multiple entries with different account numbers. MFA-enabled accounts are not supported.",
+        "description": "Enter the PGE login and the account number for this entry. The same email/password can be used for multiple entries with different account numbers. Home Assistant cannot complete a multi-factor authentication (MFA) challenge.",
         "data": {
           "email": "Email",
           "password": "Password",
           "account_id": "Account number",
-          "register_device": "Register Home Assistant with PGE for ongoing renewal"
+          "register_device": "Register Home Assistant for automatic sign-in"
         },
         "data_description": {
-          "register_device": "PGE may automatically remember this device for MFA. Reconnecting replaces the old registration. Removal is best effort. The password is never saved."
+          "register_device": "Allows Home Assistant to renew your session without saving your password. PGE may treat this as a trusted device. Registration does not enable MFA support. Reconnecting replaces the old registration. Removal is best effort."
         }
       },
       "reauth_credential": {
         "title": "Reauthenticate with PGE",
-        "description": "Enter your PGE email and password. MFA accounts are unsupported. Account number stays fixed for this entry.",
+        "description": "Enter your PGE email and password. Home Assistant cannot complete a multi-factor authentication (MFA) challenge. Account number stays fixed for this entry.",
         "data": {
           "email": "Email",
           "password": "Password",
-          "register_device": "Register Home Assistant with PGE for ongoing renewal"
+          "register_device": "Register Home Assistant for automatic sign-in"
         },
         "data_description": {
-          "register_device": "PGE may automatically remember this device for MFA. Reconnecting replaces the old registration. Removal is best effort. The password is never saved."
+          "register_device": "Allows Home Assistant to renew your session without saving your password. PGE may treat this as a trusted device. Registration does not enable MFA support. Reconnecting replaces the old registration. Removal is best effort."
         }
       }
     },
     "error": {
       "cannot_connect": "Failed to connect to PGE API",
       "invalid_auth": "Invalid authentication credentials",
-      "mfa_unsupported": "This PGE account requires MFA, which is not supported",
+      "mfa_unsupported": "PGE requested multi-factor authentication (MFA). Home Assistant cannot complete this challenge.",
       "captcha_unsupported": "PGE login requires CAPTCHA/device challenge, which is not supported",
       "registration_required": "PGE issued a device key. Select device registration to allow ongoing renewal, or cancel to leave the account unchanged.",
       "registration_failed": "Could not verify device registration and renewal. Check notifications for any cleanup warning before retrying.",
@@ -147,17 +147,17 @@
           "account_id": "Account number",
           "email": "Email",
           "password": "Password",
-          "register_device": "Register Home Assistant with PGE for ongoing renewal"
+          "register_device": "Register Home Assistant for automatic sign-in"
         },
         "data_description": {
           "password": "Used only to sign in. Home Assistant stores tokens and discards the password.",
-          "register_device": "PGE may automatically remember this device for MFA. Reconnecting replaces the old registration. Removal is best effort. The password is never saved."
+          "register_device": "Allows Home Assistant to renew your session without saving your password. PGE may treat this as a trusted device. Registration does not enable MFA support. Reconnecting replaces the old registration. Removal is best effort."
         }
       }
     },
     "error": {
       "invalid_auth": "Invalid authentication credentials",
-      "mfa_unsupported": "This PGE account requires MFA, which is not supported",
+      "mfa_unsupported": "PGE requested multi-factor authentication (MFA). Home Assistant cannot complete this challenge.",
       "captcha_unsupported": "PGE login requires CAPTCHA/device challenge, which is not supported",
       "account_not_found": "This login does not match the configured account.",
       "registration_required": "PGE issued a device key. Select device registration to allow ongoing renewal, or cancel to leave the account unchanged.",

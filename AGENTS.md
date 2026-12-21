@@ -54,3 +54,5 @@
 ## Cognito renewal
 
 Use USER_SRP_AUTH only for interactive login. Remove legacy passwords before setup, persist rotated refresh tokens immediately and confirm new devices only on explicit interactive opt-in. Never request remembered status. See [authentication](docs/AUTH_DISCOVERY.md).
+
+Keep the device registration label and consent text consistent across setup, reauthentication and credential updates. Distinguish automatic token renewal from unsupported MFA challenges.
