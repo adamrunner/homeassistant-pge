@@ -136,6 +136,18 @@ class _RecoveryPendingError(Exception):
 # Per-entry monotonic deadline for the next admitted network refresh.
 # Survives coordinator replacement because it is not stored on the instance.
 _REFRESH_NEXT_MONOTONIC: dict[str, float] = {}
+# Setups turned away since the last admitted refresh. One is an ordinary reload
+# (sign-in, settings change); more than one inside the cooldown is a loop.
+_SUPPRESSED_SETUPS: dict[str, int] = {}
+
+
+def _wait_out(seconds: float) -> timedelta:
+    """Update interval that cannot fire before ``seconds`` have passed.
+
+    DataUpdateCoordinator schedules from ``int(loop.time())``, so an exact
+    interval can fire up to a second early and spin until the deadline.
+    """
+    return timedelta(seconds=seconds + 1)
 
 
 def _monotonic() -> float:
@@ -155,6 +167,7 @@ def claim_refresh_admission(entry_id: str) -> bool:
     if refresh_admission_remaining(entry_id) > 0:
         return False
     _REFRESH_NEXT_MONOTONIC[entry_id] = _monotonic() + RELOAD_REFRESH_COOLDOWN_SECONDS
+    _SUPPRESSED_SETUPS.pop(entry_id, None)
     return True
 
 
@@ -162,8 +175,10 @@ def clear_refresh_admission(entry_id: str | None = None) -> None:
     """Drop admission state for one entry, or every entry on HA shutdown."""
     if entry_id is None:
         _REFRESH_NEXT_MONOTONIC.clear()
+        _SUPPRESSED_SETUPS.clear()
         return
     _REFRESH_NEXT_MONOTONIC.pop(entry_id, None)
+    _SUPPRESSED_SETUPS.pop(entry_id, None)
 
 
 def _parse_store_dt(raw: str | None) -> datetime | None:
@@ -396,8 +411,11 @@ class PGECoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return False
         return claim_refresh_admission(self.entry.entry_id)
 
-    def note_refresh_suppressed(self) -> float:
+    def note_refresh_suppressed(self, *, setup: bool = False) -> float:
         """Log a suppressed refresh and return how many seconds to wait.
+
+        ``setup`` marks a config-entry setup. Only repeated setups inside one
+        cooldown are a reload loop; a poll that lands early is just deferred.
 
         This does not change ``update_interval``. Post-setup schedules one
         resume from the returned delay. A suppressed poll sets
@@ -407,11 +425,16 @@ class PGECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         delay, reload_blocked = self.network_refresh_delay()
         entry_id = str(self.entry.entry_id)
         if reload_blocked:
-            _LOGGER.error(
-                "PGE reload loop detected for %s; next refresh in %.0fs",
-                entry_id[:8],
-                delay,
-            )
+            if setup:
+                _SUPPRESSED_SETUPS[entry_id] = _SUPPRESSED_SETUPS.get(entry_id, 0) + 1
+            if setup and _SUPPRESSED_SETUPS[entry_id] > 1:
+                _LOGGER.error(
+                    "PGE reload loop detected for %s; next refresh in %.0fs",
+                    entry_id[:8],
+                    delay,
+                )
+            else:
+                _LOGGER.info("PGE refresh for %s deferred %.0fs by the refresh cooldown", entry_id[:8], delay)
         elif import_state_backoff_remaining(self.entry.entry_id) > 0:
             _LOGGER.warning(
                 "PGE import state save still stalled for %s; next refresh in %.0fs",
@@ -1112,7 +1135,7 @@ class PGECoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._refresh_update_interval()
             base = self.update_interval or timedelta(0)
         if cognito_remaining > 0:
-            cooldown = timedelta(seconds=cognito_remaining)
+            cooldown = _wait_out(cognito_remaining)
             if cooldown > base:
                 self.update_interval = cooldown
                 base = cooldown
@@ -1129,7 +1152,7 @@ class PGECoordinator(DataUpdateCoordinator[dict[str, Any]]):
             import_state_backoff_remaining(self.entry.entry_id),
         )
         if extra > 0 and timedelta(seconds=extra) > base:
-            self.update_interval = timedelta(seconds=extra)
+            self.update_interval = _wait_out(extra)
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
@@ -1141,7 +1164,7 @@ class PGECoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # below restores the longer interval, so this does not stick.
                 delay, _reload_blocked = self.network_refresh_delay()
                 if delay > 0:
-                    self.update_interval = timedelta(seconds=delay)
+                    self.update_interval = _wait_out(delay)
                 self._refresh_suppressed = False
             else:
                 self._apply_post_poll_update_interval()

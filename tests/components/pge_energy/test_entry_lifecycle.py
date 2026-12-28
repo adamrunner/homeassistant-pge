@@ -308,12 +308,33 @@ async def test_reload_refresh_circuit_breaker(monkeypatch, caplog):
         assert payload["intervals"] == ["kept"]
         assert payload["stale"] is True
     assert coord.auth_manager.ensure_valid_token.await_count == 1
-    assert "PGE reload loop detected" in caplog.text
+    # Early polls of one coordinator are deferred, not a reload loop.
+    assert "PGE reload loop detected" not in caplog.text
 
     clock["now"] += 60
     await coord._async_update_data()
     assert coord.auth_manager.ensure_valid_token.await_count == 2
     assert coord.update_interval >= timedelta(hours=4)
+    await coord._async_update_data()
+    assert coord.auth_manager.ensure_valid_token.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fraction", [0.0, 0.5, 0.999])
+@pytest.mark.parametrize("elapsed", [0.0, 23.4, 59.2, 59.99])
+async def test_deferred_poll_never_fires_before_the_cooldown_ends(monkeypatch, fraction, elapsed):
+    """HA schedules from int(loop.time()), which once made the retry spin."""
+    clock = {"now": 50_000.0 + fraction}
+    monkeypatch.setattr("custom_components.pge_energy.coordinator._monotonic", lambda: clock["now"])
+    coord = _make_coordinator("entry-early")
+    _arm_retained(coord)
+    await coord._async_update_data()
+    clock["now"] += elapsed
+    await coord._async_update_data()
+    assert coord.auth_manager.ensure_valid_token.await_count == 1
+
+    smallest_stagger = 0.05
+    clock["now"] = int(clock["now"]) + smallest_stagger + coord.update_interval.total_seconds()
     await coord._async_update_data()
     assert coord.auth_manager.ensure_valid_token.await_count == 2
 
@@ -427,7 +448,8 @@ async def test_reload_refresh_post_setup_admits_once(monkeypatch, caplog):
         await _async_post_setup_body(hass, other_entry, other)
 
     assert refreshes == ["entry-setup", "entry-other"]
-    assert "PGE reload loop detected" in caplog.text
+    # The first suppressed setup is an ordinary reload; the next eight are a loop.
+    assert caplog.text.count("PGE reload loop detected") == 8
     # Nine suppressed reloads of the first entry replace one timer; the other
     # entry was admitted and did not schedule one.
     assert len(scheduled) == 9
@@ -454,7 +476,7 @@ async def test_storage_cooldown_suppresses_poll(monkeypatch, caplog):
     coord.auth_manager.ensure_valid_token.assert_not_awaited()
     assert "PGE import state save still stalled" in caplog.text
     assert "PGE reload loop detected" not in caplog.text
-    assert timedelta(seconds=40) <= coord.update_interval <= timedelta(seconds=45)
+    assert timedelta(seconds=40) <= coord.update_interval <= timedelta(seconds=46)
     assert claim_refresh_admission("entry-stall") is True
 
 

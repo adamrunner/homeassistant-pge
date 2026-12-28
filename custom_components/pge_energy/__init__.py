@@ -958,7 +958,7 @@ async def _async_post_setup_body(
     if coordinator.retired:
         return
     if not coordinator.claim_network_refresh():
-        delay = coordinator.note_refresh_suppressed()
+        delay = coordinator.note_refresh_suppressed(setup=True)
         _schedule_post_setup_resume(hass, entry.entry_id, delay)
         return
     coordinator._setup_refresh_claimed = True

@@ -492,7 +492,8 @@ async def test_cognito_rate_limit_keeps_retained_data_without_reauth():
     assert coord.recent_intervals == prior
     assert coord._reauth_requested is False
     coord.hass.async_create_task.assert_not_called()
-    assert coord.update_interval == timedelta(seconds=50_000)
+    # One extra second: HA schedules from a truncated clock.
+    assert coord.update_interval == timedelta(seconds=50_001)
 
 
 @pytest.mark.asyncio
