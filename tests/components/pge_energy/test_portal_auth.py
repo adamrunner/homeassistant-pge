@@ -1102,3 +1102,59 @@ async def test_bad_srp_challenge_stops_before_proof():
     ):
         await async_login_or_refresh(email="test@example.org", password="test-passphrase", refresh_credential=None)
     assert session.post.call_count == 1
+
+
+_REFRESHED = (200, {"AuthenticationResult": {"IdToken": "id"}})
+_EXCHANGED = (200, {"access_token": "bearer", "expires_at": 1893456000})
+
+
+async def _renew(responses):
+    session = _mock_session_post(responses)
+    with (
+        patch("custom_components.pge_energy.portal_auth.aiohttp.ClientSession", return_value=session),
+        patch("custom_components.pge_energy.portal_auth._REFRESH_RETRY_DELAY_SECONDS", 0),
+    ):
+        try:
+            await async_login_or_refresh(email="test@example.org", password=None, refresh_credential="old")
+        finally:
+            _renew.calls = session.post.call_count
+
+
+@pytest.mark.parametrize(
+    "responses",
+    [
+        [(500, {"__type": "InternalErrorException"})] * 2,
+        [_REFRESHED, (503, {"fault": "down"})],
+        [_REFRESHED, (200, {})],
+        [_REFRESHED, _EXCHANGED, (503, {})],
+        [_REFRESHED, _EXCHANGED, (200, {"errors": [{"message": "timeout"}]})],
+    ],
+)
+async def test_outage_during_renewal_is_not_a_credential_rejection(responses):
+    with pytest.raises(PGEConnectionError):
+        await _renew(responses)
+    assert _renew.calls == len(responses)
+
+
+@pytest.mark.parametrize(
+    "responses",
+    [
+        [(400, {"__type": "NotAuthorizedException", "message": "Refresh Token has expired"})],
+        [_REFRESHED, _EXCHANGED, (401, {})],
+    ],
+)
+async def test_real_rejection_during_renewal_still_asks_for_sign_in(responses):
+    with pytest.raises(PGEAuthenticationError):
+        await _renew(responses)
+    assert _renew.calls == len(responses)
+
+
+@pytest.mark.parametrize("lost", [TimeoutError(), PGEConnectionError("dropped"), (502, {})])
+async def test_lost_refresh_reply_is_retried_immediately(lost):
+    from custom_components.pge_energy import portal_auth
+
+    post = AsyncMock(side_effect=[lost, _REFRESHED])
+    with patch.object(portal_auth, "_post_json", post), patch.object(portal_auth, "_REFRESH_RETRY_DELAY_SECONDS", 0):
+        assert await portal_auth._cognito_refresh(MagicMock(), "old", "key") == {"IdToken": "id"}
+    assert post.await_count == 2
+    assert post.await_args_list[0] == post.await_args_list[1]

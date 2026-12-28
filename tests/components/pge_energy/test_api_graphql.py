@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from custom_components.pge_energy.api import _parse_usage_response
+from custom_components.pge_energy.api import _classify_graphql_errors, _parse_usage_response
 from custom_components.pge_energy.exceptions import (
     PGEAuthenticationError,
     PGEAuthorizationError,
@@ -116,3 +116,8 @@ class TestGraphQLErrors:
         assert generic_text == "GraphQL request failed"
         for sentinel in (email, jwt, password, bearer):
             assert sentinel not in generic_text
+
+
+def test_html_outage_page_is_not_an_auth_rejection():
+    with pytest.raises(PGEGraphQLError):
+        _classify_graphql_errors([{"message": "Unexpected token < in JSON at position 0"}])

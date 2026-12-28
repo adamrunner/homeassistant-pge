@@ -14,8 +14,8 @@ import {
   createThemeRiver,
   createTreemap,
   createWaterfall,
-} from "./charts.js?v=0.12.25";
-import { billFamilyColors, todColors } from "./theme.js?v=0.12.25";
+} from "./charts.js?v=0.12.26";
+import { billFamilyColors, todColors } from "./theme.js?v=0.12.26";
 import {
   estimatePlanCostSeries,
   fetchStatisticSeries,
@@ -26,7 +26,7 @@ import {
   TOD_PERIOD_LABELS,
   todPeriodForPacific,
   isTodOffPeakDay,
-} from "./data.js?v=0.12.25";
+} from "./data.js?v=0.12.26";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const HOURS = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0"));

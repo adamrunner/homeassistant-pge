@@ -56,6 +56,11 @@ COGNITO_REFRESH_FLOW = "REFRESH_TOKEN_AUTH"
 MAX_LOGIN_ATTEMPTS = 2
 _MAX_CONNECTION_RETRIES = 5
 
+# Both attempts must fit inside Cognito's rotation grace period and the 45s session limit.
+_MAX_REFRESH_ATTEMPTS = 2
+_REFRESH_TIMEOUT_SECONDS = 10
+_REFRESH_RETRY_DELAY_SECONDS = 1
+
 # Observed Cognito challenge names that mean MFA (fail closed).
 _MFA_CHALLENGE_NAMES = frozenset(
     {
@@ -327,7 +332,8 @@ async def _apigee_exchange_id_token(
             raise PGEAuthenticationError(host_detail("PGE auth rejected (HTTP 401)", token_exchange_url(origin)))
         token = payload.get("access_token")
         if status >= 400 or not isinstance(token, str) or not token:
-            raise PGEAuthenticationError(f"PGE Apigee token exchange failed (HTTP {status})")
+            # Cognito already accepted the credential, so a new sign-in cannot fix this.
+            raise PGEConnectionError(f"PGE Apigee token exchange failed (HTTP {status})")
         resolver.mark_success(origin, reason="token exchange succeeded")
         return token, _parse_expires_at(payload.get("expires_at"))
     raise last_error or PGEAuthenticationError("PGE Apigee token exchange failed")
@@ -498,13 +504,16 @@ async def _discover_accounts(
     }
     status, payload = await _post_json(session, graphql_url(origin), headers=headers, body=body)
     classify_challenge(payload)
+    if status == 401:
+        raise PGEAuthenticationError("PGE account discovery rejected the session (HTTP 401)")
+    # Only a 401 is a credential verdict. Outages must not prompt for a sign-in.
     if status >= 400:
-        raise PGEAuthenticationError(f"PGE account discovery failed (HTTP {status})")
+        raise PGEConnectionError(f"PGE account discovery failed (HTTP {status})")
     if payload.get("errors"):
-        raise PGEAuthenticationError("PGE account discovery GraphQL errors")
+        raise PGEConnectionError("PGE account discovery GraphQL errors")
     info = (payload.get("data") or {}).get("getAccountInfo")
     if not isinstance(info, dict):
-        raise PGEAuthenticationError("PGE account discovery returned no getAccountInfo")
+        raise PGEConnectionError("PGE account discovery returned no getAccountInfo")
     person_id, default_ids = _extract_accounts(info)
     account_meta = info.get("accountMeta") if isinstance(info.get("accountMeta"), dict) else None
     total_accounts = _total_accounts_from_meta(account_meta)
@@ -626,12 +635,28 @@ async def _cognito_refresh(
     body = {"ClientId": COGNITO_CLIENT_ID, "RefreshToken": refresh_credential}
     if device_key:
         body["DeviceKey"] = device_key
-    status, payload = await _post_json(
-        session,
-        COGNITO_URL,
-        headers=_cognito_headers("AWSCognitoIdentityProviderService.GetTokensFromRefreshToken"),
-        body=body,
-    )
+    for attempt in range(1, _MAX_REFRESH_ATTEMPTS + 1):
+        try:
+            async with asyncio.timeout(_REFRESH_TIMEOUT_SECONDS):
+                status, payload = await _post_json(
+                    session,
+                    COGNITO_URL,
+                    headers=_cognito_headers("AWSCognitoIdentityProviderService.GetTokensFromRefreshToken"),
+                    body=body,
+                )
+            if status < 500:
+                break
+            error = PGEConnectionError(f"Cognito token refresh failed (HTTP {status})")
+        except TimeoutError:
+            error = PGEConnectionError("Cognito token refresh timed out")
+        except PGEConnectionError as exc:
+            error = exc
+        if attempt == _MAX_REFRESH_ATTEMPTS:
+            raise error
+        # Cognito may have rotated the token before the reply was lost. The old
+        # token then works only for a short grace period (60 seconds at most),
+        # so retry now instead of at the next poll.
+        await asyncio.sleep(_REFRESH_RETRY_DELAY_SECONDS)
     classify_challenge(payload)
     auth_result = payload.get("AuthenticationResult")
     if status != 200 or not isinstance(auth_result, dict):

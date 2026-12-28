@@ -49,6 +49,12 @@ Fixtures:
 - Poll `update_interval` stretches to remaining cooldown when longer than the normal/catch-up schedule.
 - Concurrent `force_renew` waiters coalesce onto one Cognito login when a peer already replaced the token.
 
+### Renewal failures and the sign-in prompt
+
+- Only a rejection from Cognito, or an HTTP 401 from PGE, asks for a new sign-in. Other HTTP errors, GraphQL errors during account discovery and unusable responses raise `PGEConnectionError` and retry on the next poll.
+- A timed-out, dropped or 5xx `GetTokensFromRefreshToken` call is retried once after a second. If Cognito rotated the token before the reply was lost, the old token works only for a grace period of up to 60 seconds.
+- A usable authenticated poll closes any open reauthentication prompt for that entry.
+
 ## Related docs
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — runtime auth / soft-fail flows

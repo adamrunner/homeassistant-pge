@@ -372,6 +372,8 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "discovery_incomplete"
             except PGEAuthenticationError:
                 errors["base"] = "invalid_auth"
+            except PGEConnectionError:
+                errors["base"] = "cannot_connect"
             except Exception:
                 _LOGGER.exception("Unexpected exception during credential setup")
                 errors["base"] = "unknown"
@@ -431,6 +433,8 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "discovery_incomplete"
             except PGEAuthenticationError:
                 errors["base"] = "invalid_auth"
+            except PGEConnectionError:
+                errors["base"] = "cannot_connect"
             except Exception:
                 _LOGGER.exception("Unexpected exception during credential reauth")
                 errors["base"] = "unknown"
@@ -980,6 +984,8 @@ class PGEOptionsFlow(config_entries.OptionsFlow):
                 errors["base"] = "discovery_incomplete"
             except PGEAuthenticationError:
                 errors["base"] = "invalid_auth"
+            except PGEConnectionError:
+                errors["base"] = "cannot_connect"
             except Exception:
                 _LOGGER.exception("Unexpected exception during options credential update")
                 errors["base"] = "unknown"

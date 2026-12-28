@@ -1297,6 +1297,7 @@ async def test_captcha_with_retained_usage_keeps_yesterday_sensor():
 async def test_auth_reauth_debounce_resets_after_success(save):
     """One flow for repeated failures, reset only by a real token, then one more flow."""
     coord = _make_coordinator(auth_mode="credential")
+    coord.entry.async_get_active_flows.return_value = [{"flow_id": "stale-prompt"}]
     _retain_usage(coord)
     tasks = _bind_reauth(coord)
     auth_error = PGEAuthenticationError("PGE login rejected (incorrect username or password)")
@@ -1347,6 +1348,7 @@ async def test_auth_reauth_debounce_resets_after_success(save):
     await _drain(tasks)
     assert coord._reauth_requested is False
     assert coord.import_store.consecutive_auth_failures == 0
+    coord.hass.config_entries.flow.async_abort.assert_called_once_with("stale-prompt")
     assert len(tasks) == 1
     assert coord.auth_manager.ensure_valid_token.await_args_list[0].kwargs.get("force", False) is False
 

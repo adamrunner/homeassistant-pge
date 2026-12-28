@@ -335,7 +335,8 @@ def _graphql_authorization_reason(joined: str) -> str:
 
 def _classify_graphql_errors(errors: list[dict[str, Any]]) -> None:
     messages = " | ".join(str(e.get("message", e)) for e in errors)
-    joined = messages.lower()
+    # JSON parser failures ("Unexpected token <") are outages, not rejected credentials.
+    joined = messages.lower().replace("unexpected token", "")
     if any(x in joined for x in ("unauthoriz", "unauthenticated", "token", "auth")):
         raise PGEAuthenticationError(_graphql_authentication_reason(joined))
     if any(x in joined for x in ("forbidden", "not allowed", "access denied")):

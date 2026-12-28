@@ -1060,6 +1060,11 @@ class PGECoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
+    def _dismiss_reauth(self) -> None:
+        """Close a sign-in prompt that a later successful poll made unnecessary."""
+        for flow in list(self.entry.async_get_active_flows(self.hass, {SOURCE_REAUTH})):
+            self.hass.config_entries.flow.async_abort(flow["flow_id"])
+
     async def _async_soft_fail_poll(
         self,
         message: str,
@@ -1534,6 +1539,7 @@ class PGECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # An authenticated usage result, not just a cached bearer, ends the streak.
         # A partial result can prove access even when some days are incomplete.
         self._import_store.consecutive_auth_failures = 0
+        self._dismiss_reauth()
         if failed_days:
             # Partial success: keep structured failures, do not claim clean poll.
             self._last_api_error = f"failed_days={','.join(failed_days)}"
