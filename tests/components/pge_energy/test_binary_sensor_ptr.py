@@ -11,6 +11,7 @@ from custom_components.pge_energy.binary_sensor import (
     PGEDataStale,
     PGEPtrEventActiveBinarySensor,
     PGEPtrEventDetectedBinarySensor,
+    PGESignInExpiring,
     async_setup_entry,
 )
 from custom_components.pge_energy.const import CONF_INCLUDE_BILLING, DOMAIN
@@ -43,6 +44,7 @@ async def test_billing_disabled_registers_manual_active_and_health_sensors():
     assert {type(entity) for entity in added} == {
         PGEPtrEventActiveBinarySensor,
         PGEAuthenticationRequired,
+        PGESignInExpiring,
         PGEDataStale,
     }
     assert isinstance(added[0], PGEPtrEventActiveBinarySensor)

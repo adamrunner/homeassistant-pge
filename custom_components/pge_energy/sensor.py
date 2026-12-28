@@ -104,7 +104,7 @@ from .const import (
     STATISTIC_ID_SUFFIX_YTD_PROGRAM_SAVINGS,
 )
 from .coordinator import PGECoordinator
-from .entity import PGEBaseEntity, PGEHealthEntity
+from .entity import PGEBaseEntity, PGEHealthEntity, sign_in_expires_at
 from .models import UsageInterval
 from .options import get_entry_option
 from .statistics import _get_statistic_id
@@ -213,6 +213,7 @@ async def async_setup_entry(
         PGEYesterdayCostSensor(coordinator, account_key),
         PGEYesterdayCompensationSensor(coordinator, account_key),
         PGEAuthFailureCountSensor(coordinator, account_key),
+        PGESignInExpirationSensor(coordinator, account_key),
         PGELastUpdateSensor(coordinator, account_key),
         PGELatestIntervalSensor(coordinator, account_key),
         PGEDataAgeSensor(coordinator, account_key),
@@ -713,6 +714,22 @@ class PGEAuthFailureCountSensor(PGEHealthEntity, SensorEntity):
     @property
     def native_value(self) -> int:
         return self.coordinator.import_store.consecutive_auth_failures
+
+
+class PGESignInExpirationSensor(PGEHealthEntity, SensorEntity):
+    """Estimated time PGE will ask for the password again."""
+
+    _attr_name = "Sign-in expires"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, coordinator: PGECoordinator, account_key: str) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{account_key}_sign_in_expires"
+
+    @property
+    def native_value(self) -> datetime | None:
+        return sign_in_expires_at(self.coordinator)
 
 
 class PGELastUpdateSensor(PGEBaseEntity, SensorEntity):

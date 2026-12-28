@@ -19,7 +19,7 @@ Home Assistant custom integration for **Portland General Electric (PGE)** — im
 ### HACS (recommended)
 
 1. HACS → **⋯** → **Custom repositories**, add `https://github.com/spencerthayer/homeassistant-pge` with category **Integration**.
-2. Install **Portland General Electric Energy Usage** (version matches the latest GitHub Release, e.g. `0.12.23`).
+2. Install **Portland General Electric Energy Usage** (version matches the latest GitHub Release, e.g. `0.12.24`).
 3. Restart Home Assistant.
 
 ### Manual
@@ -678,11 +678,13 @@ Enable **Download bill PDFs** in Configure → Sync settings (requires billing i
 
 ### Sync health
 
-Each account exposes three diagnostic entities even with billing disabled.
+Each account exposes five diagnostic entities even with billing disabled.
 
 - **Authentication required** turns on when a usage poll requests a new sign-in. Use its transition to on for a notification linking to `/config/integrations/integration/pge_energy`.
 - **Consecutive authentication failures** counts rejected polls once each, including failed renewal during a usage request. A successful authenticated usage result clears both signals. Timeouts, rate limits and CAPTCHA do not increment or clear the count.
-- **Data stale** turns on after two configured polling intervals without a clean usage update, with a one-hour minimum. The default is eight hours. The clock starts at entry creation until the first success. It tracks synchronization independently of when PGE publishes readings.
+- **Data stale** turns on after two configured polling intervals without a clean usage update, with a one-hour minimum. The default is eight hours. The clock starts at entry creation until the first success. PGE often publishes a day late, so an unfinished yesterday counts as a clean update and Sync status says it is waiting for PGE. If the day before yesterday is still incomplete, updates stop counting as clean and this turns on.
+- **Sign-in expires** estimates when PGE will require the password again: five days after the last sign-in. PGE does not document this limit; it was observed on one account. The value is unknown until the first sign-in on 0.12.24 or later.
+- **Sign-in expiring** turns on one day before that estimate, while sync still works. Use Configure → Update credentials to sign in early. It turns off after a new sign-in, or one day past the estimate.
 
 ### Services
 

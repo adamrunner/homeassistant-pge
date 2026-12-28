@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import voluptuous as vol
@@ -63,6 +63,7 @@ from .const import (
     CONF_POLLING_INTERVAL,
     CONF_POLLING_INTERVAL_UNIT,
     CONF_REFRESH_CREDENTIAL,
+    CONF_SIGNED_IN_AT,
     CONF_SYNC_LOCAL_TIME,
     CONF_TOD_RATE_BASIC_SERVICE,
     CONF_TOD_RATE_MID_PEAK,
@@ -291,6 +292,7 @@ async def _replace_credentials(
                 CONF_BEARER_TOKEN: result.access_token,
                 CONF_REFRESH_CREDENTIAL: result.refresh_credential,
                 CONF_ENCRYPTED_PERSON_ID: person,
+                CONF_SIGNED_IN_AT: login.signed_in_at.isoformat(),
             }
         )
         if result.expires_at is not None:
@@ -331,6 +333,7 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._device_key: str | None = None
         self._device_name: str | None = None
         self._token_expires_at: datetime | None = None
+        self._signed_in_at: datetime | None = None
         self._auth_mode = AUTH_MODE_CREDENTIAL
         self._accounts: list[str] = []
 
@@ -465,6 +468,7 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             self._refresh_credential = result.refresh_credential
             self._device_key = result.device_key
             self._device_name = name
+            self._signed_in_at = login.signed_in_at
             self._token_expires_at = result.expires_at
             await _validate_usage_for_account(
                 self.hass,
@@ -494,6 +498,7 @@ class PGEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             CONF_ENCRYPTED_PERSON_ID: self._encrypted_person_id,
             CONF_BEARER_TOKEN: self._token,
             CONF_EMAIL: self._email,
+            CONF_SIGNED_IN_AT: (self._signed_in_at or datetime.now(UTC)).isoformat(),
         }
         if self._token_expires_at is not None:
             data[CONF_TOKEN_EXPIRES_AT] = self._token_expires_at.isoformat()

@@ -1,6 +1,6 @@
 # Security fork
 
-Use `codex/hardened-ha` for the combined HA build (fork version 0.12.23, upstream 0.12.21 at dd78665). Keep `codex/security-hardening` at 48d7a8a as the original rollback reference. The `main` branch mirrors the upstream baseline. The starting point is spencerthayer/homeassistant-pge v0.12.19 at b73463f. Releases and HACS instructions for the original repository can reinstall upstream behavior.
+Use `codex/hardened-ha` for the combined HA build (fork version 0.12.24, upstream 0.12.21 at dd78665). Keep `codex/security-hardening` at 48d7a8a as the original rollback reference. The `main` branch mirrors the upstream baseline. The starting point is spencerthayer/homeassistant-pge v0.12.19 at b73463f. Releases and HACS instructions for the original repository can reinstall upstream behavior.
 
 ## Before installation
 
@@ -27,6 +27,8 @@ The setup, reauthentication and credential update forms include an unchecked **R
 After account discovery, the integration confirms a fresh device named Home Assistant PGE with a random suffix. It discards the random device password, requests a fresh token, checks the account again and requests hourly usage with the renewed session. The config entry retains the registration name and device key for cleanup and renewal. The Cognito access token and device group used for confirmation are transient. Normal restarts and background polls do not confirm devices.
 
 A failed verification triggers a removal attempt. A successful credential replacement requests removal of the previous registration after saving its replacement. Deleting the entry requests removal of the registered device and retains upstream behavior of clearing the entry’s external statistics. Reloading or disabling does not remove the registration. If cleanup cannot be verified, check HA notifications for the device name and contact PGE as needed. Token expiration, a crash or an interrupted setup can leave an orphan registration.
+
+Registration does not make the session permanent. On the observed account PGE rejected renewal five days after each sign-in. Because the password is never stored, someone has to sign in again. **Sign-in expiring** warns a day ahead; use Configure → Update credentials before it lapses.
 
 ## Optional temporary device test
 

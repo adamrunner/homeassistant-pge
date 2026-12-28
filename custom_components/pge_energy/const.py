@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from enum import StrEnum
 
 DOMAIN = "pge_energy"
-VERSION = "0.12.23"
+VERSION = "0.12.24"
 PLATFORMS = ["sensor", "binary_sensor"]
 
 # Custom panel (registered once per HA instance, not per entry).
@@ -29,6 +29,12 @@ DEFAULT_INCLUDE_BILLING = True
 CONF_EMAIL = "email"
 CONF_PASSWORD = "password"
 CONF_COGNITO_DEVICE_KEY = "cognito_device_key"
+# When the owner last signed in with a password. Renewals never move it.
+CONF_SIGNED_IN_AT = "signed_in_at"
+# Observed, not documented by PGE: Cognito rejects the refresh token five days
+# after sign-in however often it is renewed.
+SIGN_IN_LIFETIME = timedelta(days=5)
+SIGN_IN_WARNING = timedelta(days=1)
 CONF_REFRESH_CREDENTIAL = "refresh_credential"
 CONF_TOKEN_EXPIRES_AT = "token_expires_at"
 CONF_AUTH_MODE = "auth_mode"

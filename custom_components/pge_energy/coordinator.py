@@ -44,7 +44,12 @@ from .const import (
     SYNC_STATUS_FAILED,
     SYNC_STATUS_REFRESHING,
 )
-from .day_validation import clip_hourly_to_local_day, is_invalid_closed_day, validate_hourly_day
+from .day_validation import (
+    clip_hourly_to_local_day,
+    is_invalid_closed_day,
+    is_pending_publication,
+    validate_hourly_day,
+)
 from .exceptions import (
     PGEAuthenticationError,
     PGECaptchaUnsupportedError,
@@ -1249,6 +1254,7 @@ class PGECoordinator(DataUpdateCoordinator[dict[str, Any]]):
         acct_type = None
         failed_days: list[str] = []
         verified_days: list[str] = []
+        pending_day: str | None = None
         days_finished = 0
 
         for day in days:
@@ -1311,10 +1317,18 @@ class PGECoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # Do NOT skip import: overnight polls often see gap/empty before PGE
                 # finishes publishing. Skipping left stale daily midnight lumps and
                 # blocked repair because the day stayed in completed_local_dates.
-                self._last_api_error = f"{iso}:{reason}"
-                failed_days.append(iso)
-                if iso not in self._import_store.failed_local_dates:
-                    self._import_store.failed_local_dates.append(iso)
+                # Yesterday still publishing is not a failed poll: import what
+                # arrived, leave the day incomplete and let catch-up finish it.
+                pending = is_pending_publication(day, reason)
+                if pending:
+                    pending_day = iso
+                    if iso in self._import_store.failed_local_dates:
+                        self._import_store.failed_local_dates.remove(iso)
+                else:
+                    self._last_api_error = f"{iso}:{reason}"
+                    failed_days.append(iso)
+                    if iso not in self._import_store.failed_local_dates:
+                        self._import_store.failed_local_dates.append(iso)
                 if iso in self._import_store.completed_local_dates:
                     self._import_store.completed_local_dates.remove(iso)
                 if clipped:
@@ -1330,7 +1344,7 @@ class PGECoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.update_sync_progress(
                         done=days_finished,
                         message=f"Correction {days_finished}/{len(days)}",
-                        error=f"{iso}:{reason}",
+                        error=None if pending else f"{iso}:{reason}",
                     )
                     await self.async_persist_sync_progress()
                 continue
@@ -1507,7 +1521,9 @@ class PGECoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._last_api_error = None
             self._last_successful_update = now
             if tracking:
-                self.complete_sync_job(message="Refresh done")
+                self.complete_sync_job(
+                    message=f"Refresh done; waiting for PGE to publish {pending_day}" if pending_day else "Refresh done"
+                )
                 await self.async_persist_sync_progress()
 
         # Keep tip/billing sensor fields warm across HA restarts / failed boot polls.

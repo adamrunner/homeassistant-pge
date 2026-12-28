@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -255,6 +256,7 @@ class TestPGEConfigFlow:
 
         result = flow._create_entry()
         assert result["data"][CONF_REFRESH_CREDENTIAL] == "durable-refresh"
+        assert datetime.fromisoformat(result["data"]["signed_in_at"]).tzinfo is not None
         assert CONF_PASSWORD not in result["data"]
 
 
@@ -853,3 +855,4 @@ class TestPGEOptionsFlow:
         update_kwargs = flow.hass.config_entries.async_update_entry.call_args.kwargs
         assert CONF_PASSWORD not in update_kwargs["data"]
         assert update_kwargs["data"][CONF_REFRESH_CREDENTIAL] == "durable-refresh"
+        assert datetime.fromisoformat(update_kwargs["data"]["signed_in_at"]).tzinfo is not None

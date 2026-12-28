@@ -205,7 +205,7 @@ The default-off `capture_graphql_diagnostics` switch remains available for follo
 - **Setup validation:** HOURLY yesterday (not short DAILY).
 - **Poll / correction:** HOURLY one local day per request; clip starts to `[day_start, day_end)`.
   - Scheduled poll (default every **4 hours** from **00:00** America/Los_Angeles) always re-fetches the correction window, including while history backfill is importing older days (`import_lock` serializes writes; do not skip the fetch).
-  - If yesterday’s hourly is still gap/empty (PGE not finished publishing), **still import any hours returned**, demote the day from `completed_local_dates`, and **catch up every 2 hours** until yesterday validates complete — do not leave a stale daily midnight lump until the next grid slot.
+  - If yesterday’s hourly is still gap/empty (PGE not finished publishing), **still import any hours returned**, demote the day from `completed_local_dates`, and **catch up every 2 hours** until yesterday validates complete — do not leave a stale daily midnight lump until the next grid slot. This is a clean poll, not a failed day: it updates `last_successful_update` and yesterday stays out of `failed_local_dates`. The same result for any older day is a failure.
   - The newest closed day inside `hourly_backfill_days` stays on the hourly tier: DAILY/MONTHLY must neither import nor complete it while hourly has not validated. Older gaps still fall through to DAILY/MONTHLY.
 - **History backfill (tiered):**
   1. HOURLY for newest `hourly_backfill_days` (newest incomplete local day first — do not walk 2019→yesterday while the tip stalls)

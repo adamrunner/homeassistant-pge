@@ -59,4 +59,4 @@ Use [FORK.md](FORK.md) on the hardened branch. Keep passwords out of config entr
 
 Keep the device registration label and consent text consistent across setup, reauthentication and credential updates. Distinguish automatic token renewal from unsupported MFA challenges.
 
-Sync health uses terminal usage poll outcomes. Keep authentication failures in the import Store across reauthentication reloads and clear on a usable authenticated response. Test the stale timer independently of coordinator updates. See [sync health](README.md#sync-health).
+Sync health uses terminal usage poll outcomes. Keep authentication failures in the import Store across reauthentication reloads and clear on a usable authenticated response. Test the stale timer independently of coordinator updates. PGE publication can lag to the following midnight (seen since 2026-12-22), so an incomplete yesterday must not fail a poll or backfill; an older incomplete day must. PGE refresh tokens stopped working five days after sign-in despite renewals and device registration, so do not treat renewal as extending the session. See [sync health](README.md#sync-health).

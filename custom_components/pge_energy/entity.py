@@ -1,11 +1,22 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import CONF_SIGNED_IN_AT, DOMAIN, SIGN_IN_LIFETIME
 from .coordinator import PGECoordinator
 from .options import pge_display_name
+
+
+def sign_in_expires_at(coordinator: PGECoordinator) -> datetime | None:
+    """Estimated end of the PGE session, or None until a sign-in is recorded."""
+    try:
+        signed_in = datetime.fromisoformat(coordinator.entry.data[CONF_SIGNED_IN_AT])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return signed_in + SIGN_IN_LIFETIME if signed_in.tzinfo else None
 
 
 class PGEBaseEntity(CoordinatorEntity[PGECoordinator], Entity):

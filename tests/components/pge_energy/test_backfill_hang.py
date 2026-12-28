@@ -1176,7 +1176,8 @@ async def test_gapped_hourly_frontier_skips_coarse_tiers(monkeypatch):
 
     store = coord.import_store
     assert frontier.isoformat() not in store.completed_local_dates
-    assert frontier.isoformat() in store.failed_local_dates
+    assert frontier.isoformat() not in store.failed_local_dates
+    assert coord.sync_progress.status == "complete"
     assert older.isoformat() in store.completed_local_dates
     coarse_frontier = [
         iv

@@ -28,9 +28,10 @@ from .const import (
     DOMAIN,
     ENTITY_UNIQUE_PTR_EVENT_ACTIVE,
     ENTITY_UNIQUE_PTR_EVENT_DETECTED,
+    SIGN_IN_WARNING,
 )
 from .coordinator import PGECoordinator
-from .entity import PGEBaseEntity, PGEHealthEntity
+from .entity import PGEBaseEntity, PGEHealthEntity, sign_in_expires_at
 from .options import get_entry_option, polling_interval_to_minutes, resolve_polling_value_unit
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,6 +47,7 @@ async def async_setup_entry(
     entities: list[BinarySensorEntity] = [
         PGEPtrEventActiveBinarySensor(coordinator, account_key),
         PGEAuthenticationRequired(coordinator, account_key),
+        PGESignInExpiring(coordinator, account_key),
         PGEDataStale(coordinator, account_key),
     ]
     if bool(get_entry_option(entry, CONF_INCLUDE_BILLING, DEFAULT_INCLUDE_BILLING)):
@@ -78,6 +80,37 @@ class PGEAuthenticationRequired(PGEHealthEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool:
         return self.coordinator.import_store.consecutive_auth_failures > 0
+
+
+class PGESignInExpiring(PGEHealthEntity, BinarySensorEntity):
+    """Warn a day before the estimated sign-in expiry, while sync still works."""
+
+    _attr_name = "Sign-in expiring"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: PGECoordinator, account_key: str) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{account_key}_sign_in_expiring"
+
+    def _expiring_at(self, now: datetime) -> bool:
+        expires = sign_in_expires_at(self.coordinator)
+        # Past the estimate, Authentication required reports the real outcome.
+        # Clear a day later so a longer PGE session cannot warn forever.
+        return expires is not None and abs(expires - now) <= SIGN_IN_WARNING
+
+    @property
+    def is_on(self) -> bool:
+        return self._expiring_at(datetime.now(UTC))
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(async_track_time_interval(self.hass, self._tick, timedelta(minutes=1)))
+
+    @callback
+    def _tick(self, now: datetime) -> None:
+        if self._expiring_at(now) != self.hass.states.is_state(self.entity_id, "on"):
+            self.async_write_ha_state()
 
 
 class PGEDataStale(PGEHealthEntity, BinarySensorEntity):

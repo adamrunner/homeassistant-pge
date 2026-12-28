@@ -672,9 +672,48 @@ async def test_incomplete_yesterday_still_imports_and_demotes_completed():
 
     assert len(imported) == 3
     assert yesterday.isoformat() not in coord._import_store.completed_local_dates
-    assert yesterday.isoformat() in coord._import_store.failed_local_dates
+    assert yesterday.isoformat() not in coord._import_store.failed_local_dates
     assert coord._catchup_retry is True
     assert coord.update_interval == timedelta(hours=2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hours", [0, 1])
+@pytest.mark.parametrize("days_ago,clean", [(1, True), (2, False)])
+async def test_only_an_incomplete_yesterday_is_a_clean_poll(hours, days_ago, clean):
+    """PGE still publishing yesterday is normal. An older incomplete day is a failure."""
+    coord = _make_coordinator()
+    late = today_local() - timedelta(days=days_ago)
+    # Left over from a release that recorded yesterday as failed.
+    coord._import_store.failed_local_dates = [late.isoformat()]
+
+    async def fake_usage(start, end, resolution=UsageResolution.HOURLY):
+        day = start.astimezone(local_day_bounds(today_local())[0].tzinfo).date()
+        full = [] if day == today_local() else _full_day_intervals(day)
+        return UsageResponse(
+            resolution=UsageResolution.HOURLY,
+            intervals=full[:hours] if day == late else full,
+            total_kwh=None,
+            total_cost=None,
+            is_tod=None,
+            acct_type=None,
+        )
+
+    coord.async_get_usage_with_auth_retry = AsyncMock(side_effect=fake_usage)
+    with (
+        patch(
+            "custom_components.pge_energy.coordinator.async_import_with_baseline",
+            AsyncMock(return_value=ImportBaselineResult(1)),
+        ),
+        patch("custom_components.pge_energy.coordinator.async_save_import_state", AsyncMock()),
+        patch("custom_components.pge_energy.coordinator.async_run_billing_sync", AsyncMock()),
+    ):
+        await coord._async_update_data()
+
+    assert coord._import_store.failed_local_dates == ([] if clean else [late.isoformat()])
+    assert (coord._last_successful_update is not None) is clean
+    assert (coord._last_api_error is None) is clean
+    assert coord._catchup_retry is clean
 
 
 @pytest.mark.asyncio

@@ -110,6 +110,8 @@ class PortalAuthResult:
     # Only the interactive flow needs these. Never copy them to entry.data.
     cognito_access: str | None = field(default=None, repr=False)
     device_group: str | None = field(default=None, repr=False)
+    # Meaningful on a password sign-in only. Callers read it from the login result.
+    signed_in_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 def classify_challenge(payload: dict[str, Any]) -> None:

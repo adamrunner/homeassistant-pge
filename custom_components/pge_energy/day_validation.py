@@ -89,6 +89,15 @@ def validate_hourly_day(
     return True, "complete"
 
 
+def is_pending_publication(day: date, reason: str) -> bool:
+    """True when PGE answered but has not finished publishing yesterday.
+
+    Only yesterday qualifies. An older day with the same reason is a failure,
+    which is what makes a long publication delay surface as stale data.
+    """
+    return reason in {"gap", "empty_closed_day"} and day == today_local() - timedelta(days=1)
+
+
 def is_invalid_closed_day(ok_complete: bool, reason: str) -> bool:
     """True when a closed-day response must not advance completion."""
     if ok_complete or reason in _COMPLETE_REASONS:

@@ -27,7 +27,12 @@ from .const import (
     SYNC_STATUS_BACKFILLING,
 )
 from .coordinator import PGECoordinator
-from .day_validation import clip_hourly_to_local_day, is_invalid_closed_day, validate_hourly_day
+from .day_validation import (
+    clip_hourly_to_local_day,
+    is_invalid_closed_day,
+    is_pending_publication,
+    validate_hourly_day,
+)
 from .models import UsageInterval, UsageResolution
 from .options import (
     compute_hourly_date_range,
@@ -372,8 +377,12 @@ async def _async_backfill_hourly(
     coordinator: PGECoordinator,
     start: date,
     end: date,
+    pending_publication: set[str] | None = None,
 ) -> bool:
-    """Run the hourly tier; True when a fatal batch must stop all tiers."""
+    """Run the hourly tier; True when a fatal batch must stop all tiers.
+
+    Adds yesterday to ``pending_publication`` when PGE returned only part of it.
+    """
     store = coordinator.import_store
     completed = set(store.completed_local_dates)
     pending = [d for d in _iter_days(start, end) if d.isoformat() not in completed]
@@ -408,6 +417,15 @@ async def _async_backfill_hourly(
 
             clipped = clip_hourly_to_local_day(day, intervals)
             ok_complete, reason = validate_hourly_day(day, clipped, clip_boundary=False)
+            # An empty list can also mean the fetch failed, so only a partial
+            # answer proves PGE is still publishing the day.
+            if clipped and is_pending_publication(day, reason):
+                _LOGGER.info("Hourly backfill day %s not fully published by PGE yet", iso)
+                if iso in store.failed_local_dates:
+                    store.failed_local_dates.remove(iso)
+                if pending_publication is not None:
+                    pending_publication.add(iso)
+                continue
             if is_invalid_closed_day(ok_complete, reason):
                 _LOGGER.warning(
                     "Hourly backfill day %s invalid (%s) — will try daily/monthly",
@@ -741,6 +759,7 @@ async def async_backfill_range(
     # Subsequent tiers are skipped while the marker is retained — this covers
     # fatal batches AND interrupted/cancelled transactions alike.
     fatal_stop = False
+    pending_publication: set[str] = set()
     if hourly_range is not None:
         _LOGGER.info(
             "Backfill hourly tier %s..%s (max %s days)",
@@ -754,7 +773,9 @@ async def async_backfill_range(
             # for async_repair_dirty_if_needed on the next boot.
             fatal_stop = bool(
                 await asyncio.wait_for(
-                    _async_backfill_hourly(hass, entry_id, coordinator, hourly_range[0], hourly_range[1]),
+                    _async_backfill_hourly(
+                        hass, entry_id, coordinator, hourly_range[0], hourly_range[1], pending_publication
+                    ),
                     timeout=BACKFILL_TIER_TIMEOUT.total_seconds(),
                 )
             )
@@ -827,12 +848,14 @@ async def async_backfill_range(
     store.failed_local_dates = [iso for iso in store.failed_local_dates if iso not in completed]
     await async_save_import_state(hass, entry_id, store)
 
-    if not remaining:
-        # Every in-job day is completed, so the filter above already cleared their failures.
+    if all(d.isoformat() in pending_publication for d in remaining):
+        # Nothing failed. The correction poll completes a still-publishing yesterday.
         store.target_start = None
         store.target_end = None
         await async_save_import_state(hass, entry_id, store)
-        coordinator.complete_sync_job(message="Backfill done")
+        coordinator.complete_sync_job(
+            message=f"Backfill done; waiting for PGE to publish {remaining[0]}" if remaining else "Backfill done"
+        )
         await coordinator.async_persist_sync_progress()
     else:
         failed_in_job = [iso for iso in store.failed_local_dates if iso in in_job]
